@@ -410,11 +410,13 @@
 
     chrome.runtime.sendMessage({ tipo: 'info-clave' }, function (info) {
       if (!chrome.runtime.lastError && info) {
-        $('key-source-badge').textContent = info.source === 'local-env'
-          ? '(cargada desde .env local: ' + info.masked + ')'
-          : info.source === 'settings'
-            ? '(guardada: ' + info.masked + ')'
-            : '(sin configurar)';
+        $('key-source-badge').textContent = info.source === 'supabase-proxy'
+          ? '(servidor seguro SpyFox · sin clave local)'
+          : info.source === 'local-env'
+            ? '(cargada desde .env local: ' + info.masked + ')'
+            : info.source === 'settings'
+              ? '(guardada: ' + info.masked + ')'
+              : '(sin configurar)';
       }
     });
 

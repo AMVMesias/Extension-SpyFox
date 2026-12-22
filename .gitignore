@@ -4,6 +4,10 @@
 !.env.example
 spyfox/local-secrets.js
 
+# Artefactos de compilación / tienda y temporales de Supabase
+dist/
+supabase/.temp/
+
 # Imágenes maestras pesadas si se guardan en scratch
 *.log
 *.tmp

@@ -5,6 +5,7 @@
 (function (global) {
   'use strict';
 
+  const NVIDIA_PROXY_ENDPOINT = 'https://ikbbclvypewrsqidewse.supabase.co/functions/v1/nvidia-proxy';
   const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
   const NVIDIA_MODELS_ENDPOINT = 'https://integrate.api.nvidia.com/v1/models';
 
@@ -73,6 +74,7 @@
   ];
 
   const api = {
+    NVIDIA_PROXY_ENDPOINT,
     NVIDIA_ENDPOINT,
     NVIDIA_MODELS_ENDPOINT,
     NVIDIA_MODELS,

@@ -168,10 +168,13 @@ function leerAjustes() {
 
 function resolverApiKey(ajustes) {
   const fromSettings = String(ajustes.aiApiKey || '').trim();
-  if (fromSettings) return { key: fromSettings, source: 'settings' };
+  if (fromSettings) return { key: fromSettings, source: 'settings', useProxy: false };
   const fromLocal = String((self.SPYFOX_LOCAL_SECRETS && self.SPYFOX_LOCAL_SECRETS.nvidiaApiKey) || '').trim();
-  if (fromLocal) return { key: fromLocal, source: 'local-env' };
-  return { key: '', source: 'none' };
+  if (fromLocal) return { key: fromLocal, source: 'local-env', useProxy: false };
+  if (DEFAULTS.NVIDIA_PROXY_ENDPOINT) {
+    return { key: '', source: 'supabase-proxy', useProxy: true };
+  }
+  return { key: '', source: 'none', useProxy: false };
 }
 
 function hashTexto(texto) {
@@ -315,10 +318,12 @@ function construirContextoCorreo(datos, reglas, domainRep) {
 
 // ===== Cliente NVIDIA NIM ===================================================
 
-async function llamarNvidiaChat(apiKey, model, messages, opts) {
+async function llamarNvidiaChat(auth, model, messages, opts) {
   opts = opts || {};
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, opts.timeoutMs || TIMEOUT_MS);
+  const useProxy = typeof auth === 'object' && auth ? !!auth.useProxy : false;
+  const apiKey = typeof auth === 'object' && auth ? String(auth.key || '') : String(auth || '');
 
   const payload = {
     model: model,
@@ -330,15 +335,18 @@ async function llamarNvidiaChat(apiKey, model, messages, opts) {
     chat_template_kwargs: { enable_thinking: false }
   };
 
+  const url = useProxy ? DEFAULTS.NVIDIA_PROXY_ENDPOINT : DEFAULTS.NVIDIA_ENDPOINT;
+  const headers = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  };
+  if (!useProxy && apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+
   let res;
   try {
-    res = await fetch(DEFAULTS.NVIDIA_ENDPOINT, {
+    res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + apiKey,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
+      headers: headers,
       body: JSON.stringify(payload),
       signal: controller.signal
     });
@@ -453,8 +461,8 @@ async function analizarCorreoIA(datos, reglas, forzar) {
     const ajustes = await leerAjustes();
     if (!ajustes.aiEnabled) return { estado: 'desactivada' };
 
-    const { key } = resolverApiKey(ajustes);
-    if (!key) {
+    const auth = resolverApiKey(ajustes);
+    if (!auth.key && !auth.useProxy) {
       return {
         estado: 'sin-clave',
         error: 'Configura tu clave API de NVIDIA en Ajustes para activar la IA en la nube.'
@@ -480,7 +488,7 @@ async function analizarCorreoIA(datos, reglas, forzar) {
         { role: 'system', content: SYSTEM_ANALISIS },
         { role: 'user', content: construirContextoCorreo(datos, reglas, domainRep) }
       ];
-      const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
+      const resp = await llamarConFallback(auth, ajustes.aiModel, messages, {
         temperature: 0.1,
         maxTokens: 520
       });
@@ -502,8 +510,8 @@ async function analizarCorreoIA(datos, reglas, forzar) {
 
 async function responderBotChat(payload) {
   const ajustes = await leerAjustes();
-  const { key } = resolverApiKey(ajustes);
-  if (!key) {
+  const auth = resolverApiKey(ajustes);
+  if (!auth.key && !auth.useProxy) {
     return { ok: false, error: 'Configura tu clave API de NVIDIA en Ajustes para hablar con SpyFox Bot.' };
   }
 
@@ -537,7 +545,7 @@ async function responderBotChat(payload) {
   messages.push({ role: 'user', content: pregunta });
 
   try {
-    const resp = await llamarConFallback(key, ajustes.botModel || ajustes.aiModel, messages, {
+    const resp = await llamarConFallback(auth, ajustes.botModel || ajustes.aiModel, messages, {
       temperature: 0.35,
       maxTokens: 650
     });
@@ -555,15 +563,15 @@ async function responderBotChat(payload) {
 async function comprobarEstadoIA(claveTemporal) {
   const ajustes = await leerAjustes();
   const resuelta = claveTemporal
-    ? { key: String(claveTemporal).trim(), source: 'custom-test' }
+    ? { key: String(claveTemporal).trim(), source: 'custom-test', useProxy: false }
     : resolverApiKey(ajustes);
 
-  if (!resuelta.key) {
+  if (!resuelta.key && !resuelta.useProxy) {
     return {
       ok: false,
       source: 'none',
       hasKey: false,
-      texto: 'Falta clave API de NVIDIA. Agrégala abajo o sincroniza tu .env.'
+      texto: 'Falta clave API de NVIDIA. Agrégala abajo o usa el servidor SpyFox.'
     };
   }
 
@@ -571,9 +579,11 @@ async function comprobarEstadoIA(claveTemporal) {
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, 10000);
   try {
-    const r = await fetch(DEFAULTS.NVIDIA_MODELS_ENDPOINT, {
+    const url = resuelta.useProxy ? DEFAULTS.NVIDIA_PROXY_ENDPOINT : DEFAULTS.NVIDIA_MODELS_ENDPOINT;
+    const headers = resuelta.useProxy ? {} : { 'Authorization': 'Bearer ' + resuelta.key };
+    const r = await fetch(url, {
       method: 'GET',
-      headers: { 'Authorization': 'Bearer ' + resuelta.key },
+      headers: headers,
       signal: controller.signal
     });
     const ms = Date.now() - inicio;
@@ -584,7 +594,7 @@ async function comprobarEstadoIA(claveTemporal) {
       return { ok: false, source: resuelta.source, hasKey: true, texto: 'NVIDIA NIM respondió HTTP ' + r.status + '.' };
     }
     const json = await r.json();
-    const total = Array.isArray(json.data) ? json.data.length : 0;
+    const total = resuelta.useProxy ? (Number(json.modelCount) || 0) : (Array.isArray(json.data) ? json.data.length : 0);
     return {
       ok: true,
       source: resuelta.source,
@@ -592,7 +602,9 @@ async function comprobarEstadoIA(claveTemporal) {
       modelCount: total,
       latencyMs: ms,
       texto: 'Conectado a NVIDIA NIM (' + total + ' modelos · ' + ms + ' ms)' +
-        (resuelta.source === 'local-env' ? ' · usando .env local' : '')
+        (resuelta.source === 'supabase-proxy'
+          ? ' · servidor seguro SpyFox'
+          : resuelta.source === 'local-env' ? ' · usando .env local' : '')
     };
   } catch (e) {
     return {
@@ -643,8 +655,8 @@ async function analizarLoteIA(correos) {
   return withKeepAlive(async function () {
     const ajustes = await leerAjustes();
     if (!ajustes.aiEnabled) return { ok: false, error: 'IA desactivada en Ajustes.' };
-    const { key } = resolverApiKey(ajustes);
-    if (!key) return { ok: false, error: 'Falta clave API de NVIDIA en Ajustes.' };
+    const auth = resolverApiKey(ajustes);
+    if (!auth.key && !auth.useProxy) return { ok: false, error: 'Falta clave API de NVIDIA en Ajustes.' };
 
     const lista = Array.isArray(correos) ? correos.slice(0, 150) : [];
     if (!lista.length) return { ok: true, resultados: {}, motor: '', ms: 0 };
@@ -691,7 +703,7 @@ async function analizarLoteIA(correos) {
       ];
 
       try {
-        const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
+        const resp = await llamarConFallback(auth, ajustes.aiModel, messages, {
           temperature: 0.1,
           maxTokens: 1600,
           timeoutMs: 35000
@@ -793,9 +805,9 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       leerAjustes().then(function (ajustes) {
         const res = resolverApiKey(ajustes);
         sendResponse({
-          hasKey: !!res.key,
+          hasKey: !!(res.key || res.useProxy),
           source: res.source,
-          masked: res.key ? res.key.slice(0, 9) + '••••••••' + res.key.slice(-4) : ''
+          masked: res.key ? res.key.slice(0, 9) + '••••••••' + res.key.slice(-4) : (res.useProxy ? 'Servidor SpyFox (Supabase)' : '')
         });
       });
       return true;

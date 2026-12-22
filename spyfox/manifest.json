@@ -9,6 +9,7 @@
     "activeTab"
   ],
   "host_permissions": [
+    "https://ikbbclvypewrsqidewse.supabase.co/*",
     "https://integrate.api.nvidia.com/*",
     "https://dns.google/*",
     "https://rdap.verisign.com/*",

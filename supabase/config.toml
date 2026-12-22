@@ -1,0 +1,4 @@
+project_id = "ikbbclvypewrsqidewse"
+
+[functions.nvidia-proxy]
+verify_jwt = false
