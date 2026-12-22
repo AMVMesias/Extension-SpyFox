@@ -420,6 +420,13 @@
       }
     });
 
+    if (settings.extensionEnabled === false && !customKey) {
+      box.className = 'ai-status-box is-err';
+      box.textContent = 'SpyFox está apagado. Enciéndelo arriba para reanudar la protección.';
+      updateHeaderAIPill(false, 'Apagado');
+      return;
+    }
+
     if (!settings.aiEnabled && !customKey) {
       box.textContent = 'IA en la nube pausada (solo heurísticas locales activas).';
       updateHeaderAIPill(false, 'IA Pausada');
@@ -455,6 +462,10 @@
 
   function hydrateSettingsUI() {
     applyTheme(settings.theme);
+    const extOn = settings.extensionEnabled !== false;
+    $('set-ext-enabled').checked = extOn;
+    $('power-card').classList.toggle('is-off', !extOn);
+    $('power-status-txt').textContent = extOn ? 'Activa en Gmail y Outlook' : 'Apagada (protección pausada)';
     $('set-ai-enabled').checked = !!settings.aiEnabled;
     $('set-ai-auto').checked = !!settings.aiAutoAnalyze;
     $('set-ai-model').value = settings.aiModel;
@@ -572,6 +583,13 @@
   });
 
   // Ajustes listeners
+  $('set-ext-enabled').addEventListener('change', function () {
+    const on = $('set-ext-enabled').checked;
+    saveSettings({ extensionEnabled: on }, function () {
+      hydrateSettingsUI();
+      checkAIStatus();
+    });
+  });
   $('btn-test-ai').addEventListener('click', function () { checkAIStatus($('set-api-key').value); });
   $('set-ai-enabled').addEventListener('change', function () {
     saveSettings({ aiEnabled: $('set-ai-enabled').checked }, checkAIStatus);
@@ -631,6 +649,10 @@
   $('btn-scan-inbox').addEventListener('click', function () {
     const btn = $('btn-scan-inbox');
     const st = $('inbox-scan-status');
+    if (settings.extensionEnabled === false) {
+      st.textContent = 'SpyFox está apagado. Enciéndelo en la pestaña Ajustes para escanear.';
+      return;
+    }
     const mode = $('scan-mode').value;
     const val = parseInt($('scan-pages').value, 10) || 25;
     const isLimit = mode === 'limit';

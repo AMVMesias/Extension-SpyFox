@@ -51,6 +51,7 @@
   };
 
   const DEFAULT_SETTINGS = {
+    extensionEnabled: true,       // interruptor maestro: enciende/apaga toda la protección
     theme: 'auto',                // 'auto' | 'light' | 'dark'
     sensitivity: 'balanced',      // 'relaxed' | 'balanced' | 'strict'
     orgDomain: '',                // vacío = autodetección institucional (si aplica)

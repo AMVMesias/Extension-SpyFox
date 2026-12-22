@@ -179,6 +179,20 @@
 
   <!-- 4. AJUSTES REALES -->
   <section id="view-ajustes" class="view" role="tabpanel" aria-labelledby="tab-ajustes" hidden>
+    <div class="settings-group power-group" id="power-card">
+      <label class="power-row" for="set-ext-enabled">
+        <div class="power-info">
+          <strong class="power-title">Protección de SpyFox</strong>
+          <span class="power-sub" id="power-status-txt">Activa en Gmail y Outlook</span>
+        </div>
+        <span class="switch-pill">
+          <input type="checkbox" id="set-ext-enabled" aria-label="Encender o apagar SpyFox">
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </span>
+      </label>
+      <p class="hint">Apaga o enciende por completo el escaneo, las etiquetas en bandeja y el escudo de enlaces al instante.</p>
+    </div>
+
     <div class="settings-group">
       <h2 class="group-title">Apariencia</h2>
       <div class="segmented" id="seg-theme" role="group" aria-label="Tema visual">

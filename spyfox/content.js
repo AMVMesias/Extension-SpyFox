@@ -1217,6 +1217,7 @@
         reasons: entrada.reglas.reasons
       }
     }).then(function (resp) {
+      if (settings.extensionEnabled === false) return;
       entrada.ia = resp || { estado: 'error', error: 'Sin respuesta de IA.' };
       if (resp && resp.domainRep && resp.domainRep.ok) {
         entrada.domainRep = resp.domainRep;
@@ -1938,6 +1939,7 @@
   // ===== Escudo anti-clics en enlaces peligrosos ===========================
 
   function shouldInterceptLink(ev) {
+    if (settings.extensionEnabled === false) return null;
     if (settings.linkShield === 'off' || !(ev.target instanceof Element)) return null;
     const a = ev.target.closest('a[href]');
     if (!a) return null;
@@ -2511,6 +2513,7 @@
       return entry;
     } finally {
       analyzingRows.delete(rowData.id);
+      if (settings.extensionEnabled === false) return;
       const live = (rowData.row && rowData.row.isConnected) ? rowData : findLiveRowMatching(rowData);
       const latest = inboxCache.get(rowData.id);
       if (live && settings.inboxHighlight) {
@@ -2566,7 +2569,7 @@
   }
 
   function pumpAutoQueue() {
-    if (!extAlive() || inboxScanning) return;
+    if (!extAlive() || inboxScanning || settings.extensionEnabled === false) return;
     // Si hay un correo abierto, damos 100% de prioridad al correo abierto
     if (!IS_OUTLOOK && findMessageBodies().length > 0) return;
 
@@ -3682,8 +3685,41 @@
     evaluateAutoAlert(entrada);
   }
 
+  function pauseExtensionUI() {
+    cancelInboxScan = true;
+    clearTimeout(scanTimer);
+    if (observer) observer.disconnect();
+    if (rowObserver) rowObserver.disconnect();
+    queuedRowMap.clear();
+    visibleRowIds.clear();
+    cerrarSuperpuesto(false);
+    cerrarModal(false);
+    closeScanMenu();
+    removeScanHud();
+    const fab = document.getElementById('spyfox-inbox-fab');
+    if (fab) fab.remove();
+    const toast = document.getElementById('spyfox-toast');
+    if (toast) toast.remove();
+    document.querySelectorAll('.spyfox-chip, .spyfox-tira, .spyfox-inbox-tag').forEach(function (n) { n.remove(); });
+    document.querySelectorAll('.spyfox-row-dimmed, .spyfox-row-locate').forEach(function (n) {
+      n.classList.remove('spyfox-row-dimmed', 'spyfox-row-locate');
+    });
+    document.querySelectorAll('[data-spyfox-done], [data-spyfox-observed]').forEach(function (n) {
+      delete n.dataset.spyfoxDone;
+      delete n.dataset.spyfoxObserved;
+    });
+  }
+
+  function resumeExtensionUI() {
+    if (!extAlive()) return;
+    if (!observer) observer = new MutationObserver(scheduleScan);
+    observer.observe(document.body, { childList: true, subtree: true });
+    scanPage();
+  }
+
   function scanPage() {
     if (!extAlive()) { teardown(); return; }
+    if (settings.extensionEnabled === false) return;
     if (overlay && !overlay.chip.isConnected) cerrarSuperpuesto(false);
     try {
       refreshAccount();
@@ -3791,7 +3827,17 @@
         if (area !== 'local') return;
         let mustRecalc = false;
         if (changes[KEYS.settings]) {
+          const prevEnabled = settings.extensionEnabled !== false;
           settings = DEFAULTS.mergeSettings(changes[KEYS.settings].newValue);
+          const nowEnabled = settings.extensionEnabled !== false;
+          if (!nowEnabled) {
+            pauseExtensionUI();
+            return;
+          }
+          if (!prevEnabled && nowEnabled) {
+            resumeExtensionUI();
+            return;
+          }
           applyThemeAll();
           mustRecalc = true;
         }
@@ -3811,6 +3857,7 @@
           mustRecalc = true;
         }
         if (mustRecalc) {
+          if (settings.extensionEnabled === false) return;
           const seenRecs = new Set();
           deepByThread.forEach(function (rec) {
             if (!rec || seenRecs.has(rec) || !rec.datos) return;
@@ -3843,6 +3890,10 @@
     try {
       chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
         if (msg && msg.tipo === 'escanear-bandeja') {
+          if (settings.extensionEnabled === false) {
+            sendResponse({ ok: false, error: 'SpyFox está apagado. Enciéndelo en Ajustes para escanear.' });
+            return false;
+          }
           scanEntireInbox({
             useAI: msg.conIA !== false,
             pages: msg.pages || 1,
@@ -3889,13 +3940,15 @@
     } catch (_) {}
 
     observer = new MutationObserver(scheduleScan);
-    observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('hashchange', onNavigate);
     window.addEventListener('spyfox-ik-ready', onIkReady);
     document.addEventListener('click', onGlobalClick, true);
     document.addEventListener('auxclick', onGlobalClick, true);
     document.addEventListener('keydown', onGlobalKey, true);
-    scanPage();
+    if (settings.extensionEnabled !== false) {
+      observer.observe(document.body, { childList: true, subtree: true });
+      scanPage();
+    }
   }
 
   if (document.body) init();
