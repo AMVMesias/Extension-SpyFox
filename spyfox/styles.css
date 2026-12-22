@@ -1,0 +1,991 @@
+/*
+ * SpyFox 2.0 · styles.css
+ * ---------------------------------------------------------------
+ * Interfaz adaptativa Claro / Oscuro para Gmail y Outlook Web.
+ * Estética: Ciberseguridad moderna refinada (naranja zorro + pizarra).
+ * Todas las clases usan prefijo "spyfox-" para aislamiento total.
+ */
+
+/* ===== Tokens de tema (Claro por defecto, Oscuro con data-spyfox-theme="dark") ===== */
+
+.spyfox-root,
+.spyfox-chip,
+.spyfox-tira,
+.spyfox-modal-fondo,
+.spyfox-toast {
+  --sf-bg: #ffffff;
+  --sf-surface: #f8fafc;
+  --sf-surface-2: #f1f5f9;
+  --sf-border: #e2e8f0;
+  --sf-border-strong: #cbd5e1;
+  --sf-text: #0f172a;
+  --sf-text-2: #334155;
+  --sf-muted: #64748b;
+
+  --sf-accent: #ea580c;
+  --sf-accent-hover: #c2410c;
+  --sf-accent-soft: rgba(249, 115, 22, 0.12);
+  --sf-header-bg: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  --sf-header-text: #f8fafc;
+  --sf-header-muted: #cbd5e1;
+
+  --sf-ok: #15803d;
+  --sf-ok-bg: #dcfce7;
+  --sf-ok-border: #86efac;
+
+  --sf-warn: #b45309;
+  --sf-warn-bg: #fef3c7;
+  --sf-warn-border: #fcd34d;
+
+  --sf-err: #b91c1c;
+  --sf-err-bg: #fee2e2;
+  --sf-err-border: #fca5a5;
+
+  --sf-info: #0369a1;
+  --sf-info-bg: #e0f2fe;
+
+  --sf-shadow: 0 20px 50px rgba(15, 23, 42, 0.2), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --sf-radius: 14px;
+  --sf-font: "Inter", "Google Sans Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+[data-spyfox-theme="dark"].spyfox-root,
+[data-spyfox-theme="dark"].spyfox-chip,
+[data-spyfox-theme="dark"].spyfox-tira,
+[data-spyfox-theme="dark"].spyfox-modal-fondo,
+[data-spyfox-theme="dark"].spyfox-toast {
+  --sf-bg: #0f172a;
+  --sf-surface: #172033;
+  --sf-surface-2: #1e293b;
+  --sf-border: rgba(148, 163, 184, 0.2);
+  --sf-border-strong: rgba(148, 163, 184, 0.34);
+  --sf-text: #f8fafc;
+  --sf-text-2: #cbd5e1;
+  --sf-muted: #94a3b8;
+
+  --sf-accent: #fb923c;
+  --sf-accent-hover: #f97316;
+  --sf-accent-soft: rgba(249, 115, 22, 0.18);
+  --sf-header-bg: linear-gradient(135deg, #090e1a 0%, #17223a 100%);
+  --sf-header-text: #f8fafc;
+  --sf-header-muted: #94a3b8;
+
+  --sf-ok: #4ade80;
+  --sf-ok-bg: rgba(34, 197, 94, 0.16);
+  --sf-ok-border: rgba(74, 222, 128, 0.36);
+
+  --sf-warn: #fbbf24;
+  --sf-warn-bg: rgba(245, 158, 11, 0.17);
+  --sf-warn-border: rgba(251, 191, 36, 0.36);
+
+  --sf-err: #f87171;
+  --sf-err-bg: rgba(239, 68, 68, 0.18);
+  --sf-err-border: rgba(248, 113, 113, 0.42);
+
+  --sf-info: #38bdf8;
+  --sf-info-bg: rgba(56, 189, 248, 0.15);
+
+  --sf-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.spyfox-root *,
+.spyfox-root *::before,
+.spyfox-root *::after,
+.spyfox-modal-fondo *,
+.spyfox-modal-fondo *::before,
+.spyfox-modal-fondo *::after {
+  box-sizing: border-box;
+}
+
+/* ===== Chip compacto junto al remitente ================================== */
+
+.spyfox-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 0 6px 0 8px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-surface);
+  color: var(--sf-text-2);
+  font-family: var(--sf-font);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: pointer;
+  position: relative;
+  z-index: 2;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.spyfox-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+}
+
+.spyfox-chip[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px var(--sf-accent);
+}
+
+.spyfox-chip:focus-visible {
+  outline: 2px solid var(--sf-accent);
+  outline-offset: 2px;
+}
+
+.spyfox-chip .spyfox-ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.spyfox-chip-verde {
+  background: var(--sf-ok-bg);
+  border-color: var(--sf-ok-border);
+  color: var(--sf-ok);
+}
+
+.spyfox-chip-amarillo {
+  background: var(--sf-warn-bg);
+  border-color: var(--sf-warn-border);
+  color: var(--sf-warn);
+}
+
+.spyfox-chip-rojo {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.spyfox-chip-bloqueado {
+  background: #7f1d1d;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+.spyfox-chip-confiado {
+  background: var(--sf-info-bg);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--sf-info);
+}
+
+.spyfox-chip-caret {
+  width: 0;
+  height: 0;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+  border-top: 4.5px solid currentColor;
+  opacity: 0.78;
+  transition: transform 0.16s ease;
+}
+
+.spyfox-chip[aria-expanded="true"] .spyfox-chip-caret {
+  transform: rotate(180deg);
+}
+
+.spyfox-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(249, 115, 22, 0.25);
+  border-top-color: var(--sf-accent);
+  animation: spyfox-spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes spyfox-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Tira de respaldo si Gmail/Outlook cambia la cabecera */
+.spyfox-tira {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  margin: 0 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  color: var(--sf-muted);
+  font-family: var(--sf-font);
+  font-size: 12px;
+}
+
+.spyfox-tira .spyfox-chip { margin: 0; }
+
+/* ===== Panel flotante principal y tarjeta de resumen ===================== */
+
+.spyfox-ov {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 2147483000;
+  width: 440px;
+  max-width: calc(100vw - 20px);
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--sf-radius);
+  border: 1px solid var(--sf-border);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: var(--sf-font);
+  font-size: 13.5px;
+  line-height: 1.45;
+  box-shadow: var(--sf-shadow);
+  overflow: hidden;
+  text-align: left;
+  direction: ltr;
+  animation: spyfox-pop 0.16s ease-out;
+}
+
+.spyfox-resumen {
+  width: 410px;
+}
+
+@keyframes spyfox-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Cabecera premium */
+.spyfox-cab {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--sf-header-bg);
+  color: var(--sf-header-text);
+  flex: none;
+}
+
+.spyfox-brand-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.spyfox-cab-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.spyfox-cab-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.spyfox-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.spyfox-badge-verde { background: rgba(34, 197, 94, 0.22); color: #86efac; }
+.spyfox-badge-amarillo { background: rgba(245, 158, 11, 0.25); color: #fde68a; }
+.spyfox-badge-rojo { background: rgba(239, 68, 68, 0.28); color: #fecaca; }
+.spyfox-badge-confiado { background: rgba(56, 189, 248, 0.25); color: #bae6fd; }
+
+.spyfox-titulo {
+  margin: 3px 0 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.spyfox-cab-sub {
+  font-size: 11.5px;
+  color: var(--sf-header-muted);
+  margin-top: 1px;
+}
+
+.spyfox-score-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+}
+
+.spyfox-score-num {
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.spyfox-score-num small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sf-header-muted);
+  margin-left: 1px;
+}
+
+.spyfox-score-lbl {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--sf-header-muted);
+  margin-top: 3px;
+}
+
+.spyfox-close-x {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 17px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.spyfox-close-x:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+/* Barra medidora de riesgo */
+.spyfox-meter {
+  height: 4px;
+  background: rgba(148, 163, 184, 0.22);
+  flex: none;
+}
+
+.spyfox-meter-fill {
+  height: 100%;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spyfox-lv-verde .spyfox-meter-fill { background: linear-gradient(90deg, #22c55e, #4ade80); }
+.spyfox-lv-amarillo .spyfox-meter-fill { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.spyfox-lv-rojo .spyfox-meter-fill { background: linear-gradient(90deg, #ef4444, #f97316); }
+
+/* Navegación de pestañas del panel */
+.spyfox-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px;
+  background: var(--sf-surface);
+  border-bottom: 1px solid var(--sf-border);
+  flex: none;
+}
+
+.spyfox-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sf-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.spyfox-tab:hover {
+  background: var(--sf-surface-2);
+  color: var(--sf-text);
+}
+
+.spyfox-tab[aria-selected="true"] {
+  background: var(--sf-bg);
+  color: var(--sf-accent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.spyfox-tab-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sf-surface-2);
+  color: var(--sf-text-2);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.spyfox-tab-pill-danger {
+  background: var(--sf-err-bg);
+  color: var(--sf-err);
+}
+
+/* Cuerpo desplazable */
+.spyfox-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.spyfox-sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sf-muted);
+  margin: 0 0 6px;
+}
+
+/* Tarjeta del remitente */
+.spyfox-card {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+}
+
+.spyfox-sender-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spyfox-email-big {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sf-text);
+  overflow-wrap: anywhere;
+}
+
+.spyfox-dom-ok { color: var(--sf-ok); }
+.spyfox-dom-warn {
+  color: var(--sf-err);
+  background: var(--sf-err-bg);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.spyfox-sender-meta {
+  font-size: 12px;
+  color: var(--sf-muted);
+  overflow-wrap: anywhere;
+}
+
+.spyfox-replyto-alert {
+  margin-top: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--sf-warn-bg);
+  border: 1px solid var(--sf-warn-border);
+  color: var(--sf-warn);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Bloque IA NVIDIA NIM */
+.spyfox-ia-card {
+  padding: 12px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--sf-border);
+  background: linear-gradient(180deg, var(--sf-accent-soft) 0%, var(--sf-surface) 100%);
+}
+
+.spyfox-ia-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.spyfox-ia-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.spyfox-ia-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sf-text);
+  flex: 1;
+}
+
+.spyfox-ia-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sf-surface-2);
+  color: var(--sf-text-2);
+}
+
+.spyfox-ia-summary {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--sf-text);
+}
+
+.spyfox-ia-list {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--sf-text-2);
+}
+
+.spyfox-ia-list li { margin: 2px 0; }
+
+.spyfox-ia-rec {
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--sf-bg);
+  border: 1px solid var(--sf-border);
+  font-size: 12.5px;
+  color: var(--sf-text);
+}
+
+.spyfox-ia-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--sf-muted);
+}
+
+.spyfox-ia-loading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--sf-text-2);
+}
+
+/* Lista de razones heurísticas */
+.spyfox-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spyfox-reason-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  font-size: 12.5px;
+  color: var(--sf-text-2);
+}
+
+.spyfox-reason-pts {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: var(--sf-err-bg);
+  color: var(--sf-err);
+}
+
+.spyfox-reason-item.is-warn .spyfox-reason-pts {
+  background: var(--sf-warn-bg);
+  color: var(--sf-warn);
+}
+
+.spyfox-ok-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sf-ok-bg);
+  border: 1px solid var(--sf-ok-border);
+  color: var(--sf-ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Pestaña Enlaces y Adjuntos */
+.spyfox-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spyfox-link-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spyfox-link-card.st-danger { border-color: var(--sf-err-border); background: var(--sf-err-bg); }
+.spyfox-link-card.st-warn { border-color: var(--sf-warn-border); background: var(--sf-warn-bg); }
+
+.spyfox-link-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spyfox-link-host {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--sf-text);
+  overflow-wrap: anywhere;
+}
+
+.spyfox-proto {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  flex: none;
+}
+
+.spyfox-proto-ok { background: var(--sf-ok-bg); color: var(--sf-ok); }
+.spyfox-proto-bad { background: var(--sf-err-bg); color: var(--sf-err); }
+
+.spyfox-link-url {
+  font-size: 11.5px;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--sf-muted);
+  overflow-wrap: anywhere;
+}
+
+.spyfox-link-flag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sf-err);
+}
+
+.spyfox-empty {
+  text-align: center;
+  padding: 18px 12px;
+  color: var(--sf-muted);
+  font-size: 13px;
+}
+
+/* Pestaña Bot Asistente IA */
+.spyfox-chat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 260px;
+}
+
+.spyfox-chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.spyfox-msg {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.spyfox-msg-user {
+  justify-content: flex-end;
+}
+
+.spyfox-msg-bubble {
+  max-width: 86%;
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.spyfox-msg-bot .spyfox-msg-bubble {
+  background: var(--sf-surface);
+  border: 1px solid var(--sf-border);
+  color: var(--sf-text);
+  border-top-left-radius: 4px;
+}
+
+.spyfox-msg-user .spyfox-msg-bubble {
+  background: var(--sf-accent);
+  color: #ffffff;
+  border-top-right-radius: 4px;
+}
+
+.spyfox-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spyfox-quick-btn {
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-surface);
+  color: var(--sf-text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+
+.spyfox-quick-btn:hover {
+  border-color: var(--sf-accent);
+  color: var(--sf-accent);
+  background: var(--sf-accent-soft);
+}
+
+.spyfox-chat-form {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.spyfox-chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-surface);
+  color: var(--sf-text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.spyfox-chat-input:focus {
+  outline: 2px solid var(--sf-accent);
+  border-color: transparent;
+}
+
+/* Barra de acciones reales del pie */
+.spyfox-footer {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+
+.spyfox-actions-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spyfox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.spyfox-btn:hover:not(:disabled) {
+  background: var(--sf-surface-2);
+}
+
+.spyfox-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.spyfox-btn-primary {
+  background: var(--sf-accent);
+  border-color: var(--sf-accent);
+  color: #ffffff;
+}
+
+.spyfox-btn-primary:hover:not(:disabled) {
+  background: var(--sf-accent-hover);
+  border-color: var(--sf-accent-hover);
+}
+
+.spyfox-btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.spyfox-btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.spyfox-btn-danger-soft {
+  background: var(--sf-err-bg);
+  border-color: var(--sf-err-border);
+  color: var(--sf-err);
+}
+
+.spyfox-btn-ok-soft {
+  background: var(--sf-ok-bg);
+  border-color: var(--sf-ok-border);
+  color: var(--sf-ok);
+}
+
+.spyfox-btn-xs {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.spyfox-status-line {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--sf-muted);
+}
+
+/* ===== Modal Escudo de Enlaces =========================================== */
+
+.spyfox-modal-fondo {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483010;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(4px);
+}
+
+.spyfox-modal {
+  width: 490px;
+  max-width: 100%;
+  border-radius: var(--sf-radius);
+  border: 1px solid var(--sf-border);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: var(--sf-font);
+  box-shadow: var(--sf-shadow);
+  overflow: hidden;
+  animation: spyfox-pop 0.16s ease-out;
+}
+
+.spyfox-modal-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spyfox-compare {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sf-surface);
+  border: 1px solid var(--sf-border);
+  font-size: 12.5px;
+}
+
+.spyfox-compare dt { color: var(--sf-muted); font-weight: 600; }
+.spyfox-compare dd { margin: 0; overflow-wrap: anywhere; color: var(--sf-text); }
+.spyfox-compare dd.is-danger { color: var(--sf-err); font-weight: 700; font-family: ui-monospace, Consolas, monospace; }
+
+/* ===== Etiquetas en bandeja (Gmail y Outlook) ============================ */
+
+.spyfox-inbox-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.spyfox-inbox-tag-blocked {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.spyfox-inbox-tag-danger {
+  background: rgba(239, 68, 68, 0.16);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.spyfox-row-dimmed {
+  opacity: 0.62 !important;
+}
+
+/* ===== Toast de confirmación ============================================= */
+
+.spyfox-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483020;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(249, 115, 22, 0.5);
+  font-family: var(--sf-font);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  animation: spyfox-pop 0.18s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spyfox-ov, .spyfox-modal, .spyfox-toast, .spyfox-spinner, .spyfox-meter-fill {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,17 @@
+# Secretos locales (NUNCA subir a GitHub)
+.env
+.env.*
+!.env.example
+spyfox/local-secrets.js
+
+# Imágenes maestras pesadas si se guardan en scratch
+*.log
+*.tmp
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+node_modules/

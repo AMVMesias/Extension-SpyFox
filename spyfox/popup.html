@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpyFox · Escudo Anti-Phishing</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-top">
+      <div class="brand">
+        <img class="brand-logo" src="icons/icon128.png" alt="SpyFox">
+        <div>
+          <div class="brand-row">
+            <h1>SpyFox</h1>
+            <span class="ver-pill">v2.0</span>
+          </div>
+          <p class="brand-sub" id="hdr-sub">Gmail y Outlook · Escudo IA</p>
+        </div>
+      </div>
+      <div class="hero-controls">
+        <span class="ai-dot-pill" id="hdr-ai-pill" title="Estado de NVIDIA NIM">
+          <i class="dot"></i>
+          <span id="hdr-ai-txt">IA…</span>
+        </span>
+        <button type="button" class="icon-btn" id="btn-theme-quick" title="Cambiar tema (Auto / Claro / Oscuro)" aria-label="Cambiar tema">◐</button>
+      </div>
+    </div>
+
+    <section class="stats-grid" aria-label="Resumen de protección">
+      <div class="stat-card">
+        <span class="stat-lbl">Analizados</span>
+        <span class="stat-val" id="stat-analyzed">0</span>
+      </div>
+      <div class="stat-card is-warn">
+        <span class="stat-lbl">Amenazas</span>
+        <span class="stat-val" id="stat-threats">0</span>
+      </div>
+      <div class="stat-card is-err">
+        <span class="stat-lbl">Bloqueados</span>
+        <span class="stat-val" id="stat-blocked">0</span>
+      </div>
+    </section>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-actividad" aria-selected="true" aria-controls="view-actividad">Actividad</button>
+    <button type="button" role="tab" id="tab-bot" aria-selected="false" aria-controls="view-bot">Bot &amp; Escáner</button>
+    <button type="button" role="tab" id="tab-listas" aria-selected="false" aria-controls="view-listas">Listas</button>
+    <button type="button" role="tab" id="tab-ajustes" aria-selected="false" aria-controls="view-ajustes">Ajustes</button>
+  </nav>
+
+  <!-- 1. ACTIVIDAD -->
+  <main id="view-actividad" class="view" role="tabpanel" aria-labelledby="tab-actividad">
+    <div class="filter-bar" role="group" aria-label="Filtrar historial">
+      <button type="button" class="chip-filter is-active" data-filter="all">Todos</button>
+      <button type="button" class="chip-filter" data-filter="rojo">Peligro</button>
+      <button type="button" class="chip-filter" data-filter="amarillo">Precaución</button>
+      <button type="button" class="chip-filter" data-filter="verde">Seguros</button>
+    </div>
+    <ul class="history-list" id="history-list"></ul>
+    <div class="empty-box" id="history-empty">
+      <p>Abre cualquier correo en <strong>Gmail</strong> u <strong>Outlook Web</strong> y verás aquí su análisis en tiempo real.</p>
+    </div>
+    <div class="bottom-bar" id="history-footer" hidden>
+      <button type="button" class="link-danger" id="btn-clear-history">Limpiar historial y contadores</button>
+    </div>
+  </main>
+
+  <!-- 2. BOT & ESCÁNER -->
+  <section id="view-bot" class="view" role="tabpanel" aria-labelledby="tab-bot" hidden>
+    <div class="sub-switch" role="tablist">
+      <button type="button" class="sub-btn is-active" id="sub-btn-chat">SpyFox Bot IA</button>
+      <button type="button" class="sub-btn" id="sub-btn-scan">Escáner Rápido</button>
+    </div>
+
+    <!-- Chat libre con SpyFox Bot -->
+    <div id="sub-chat" class="chat-panel">
+      <div class="bot-banner">
+        <img src="icons/bot-avatar.png" alt="SpyFox Bot" class="bot-avatar-lg">
+        <div>
+          <strong>SpyFox Bot</strong>
+          <p class="muted-xs">Asistente anti-phishing con NVIDIA NIM. Pregúntame sobre correos, mensajes o enlaces dudosos.</p>
+        </div>
+      </div>
+      <div class="chat-log" id="popup-chat-log"></div>
+      <div class="quick-row" id="popup-quick-row">
+        <button type="button" class="quick-pill" data-q="¿Cómo identifico un enlace de phishing antes de hacer clic?">¿Cómo detectar links falsos?</button>
+        <button type="button" class="quick-pill" data-q="Me llegó un correo diciendo que mi cuenta será suspendida en 24 horas. ¿Qué reviso primero?">Aviso de cuenta suspendida</button>
+        <button type="button" class="quick-pill" data-q="¿Qué hago si ya hice clic en un enlace sospechoso?">Ya hice clic, ¿qué hago?</button>
+      </div>
+      <form class="chat-form" id="popup-chat-form">
+        <input type="text" id="popup-chat-input" placeholder="Escribe o pega algo sospechoso…" autocomplete="off">
+        <button type="submit" class="btn btn-primary" id="popup-chat-send">Enviar</button>
+      </form>
+    </div>
+
+    <!-- Escáner manual de cualquier correo/SMS/enlace -->
+    <div id="sub-scan" class="scan-panel" hidden>
+      <form id="manual-scan-form" class="form-stack">
+        <div class="field-row">
+          <label class="field">
+            <span>Remitente (opcional)</span>
+            <input type="text" id="scan-sender" placeholder="ej. soporte@banco-falso.xyz">
+          </label>
+          <label class="field">
+            <span>Asunto (opcional)</span>
+            <input type="text" id="scan-subject" placeholder="ej. Cuenta bloqueada">
+          </label>
+        </div>
+        <label class="field">
+          <span>Pega el texto del correo, SMS o enlaces sospechosos</span>
+          <textarea id="scan-body" rows="4" placeholder="Pega aquí el mensaje sospechoso o una URL para analizarla con Heurísticas + NVIDIA IA…"></textarea>
+        </label>
+        <button type="submit" class="btn btn-primary full" id="btn-run-scan">Analizar con Heurísticas + IA</button>
+      </form>
+      <div id="scan-result" class="scan-result" hidden></div>
+    </div>
+  </section>
+
+  <!-- 3. LISTAS (BLOQUEADOS Y CONFIABLES) -->
+  <section id="view-listas" class="view" role="tabpanel" aria-labelledby="tab-listas" hidden>
+    <div class="sub-switch">
+      <button type="button" class="sub-btn is-active" id="sub-btn-blocked">Bloqueados (<span id="cnt-blocked-tab">0</span>)</button>
+      <button type="button" class="sub-btn" id="sub-btn-trusted">Confiables (<span id="cnt-trusted-tab">0</span>)</button>
+    </div>
+
+    <div id="sub-blocked">
+      <form class="inline-add" id="form-add-blocked">
+        <input type="text" id="input-blocked" placeholder="correo@dom.com o dominio.com" autocomplete="off">
+        <button type="submit" class="btn btn-danger">Bloquear</button>
+      </form>
+      <ul class="manage-list" id="list-blocked"></ul>
+      <div class="empty-box" id="empty-blocked">
+        <p>No tienes remitentes ni dominios bloqueados. Cuando bloquees uno, se marcará en rojo en tu bandeja.</p>
+      </div>
+    </div>
+
+    <div id="sub-trusted" hidden>
+      <form class="inline-add" id="form-add-trusted">
+        <input type="text" id="input-trusted" placeholder="correo@dom.com o dominio.com" autocomplete="off">
+        <button type="submit" class="btn btn-ok">Confiar</button>
+      </form>
+      <ul class="manage-list" id="list-trusted"></ul>
+      <div class="empty-box" id="empty-trusted">
+        <p>Agrega remitentes o dominios de confianza para evitar falsas alarmas.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. AJUSTES REALES -->
+  <section id="view-ajustes" class="view" role="tabpanel" aria-labelledby="tab-ajustes" hidden>
+    <div class="settings-group">
+      <h2 class="group-title">Apariencia</h2>
+      <div class="segmented" id="seg-theme" role="group" aria-label="Tema visual">
+        <button type="button" data-theme-val="auto">Automático</button>
+        <button type="button" data-theme-val="light">Claro</button>
+        <button type="button" data-theme-val="dark">Oscuro</button>
+      </div>
+      <p class="hint">En modo automático, SpyFox se adapta al tema real de tu correo (Gmail/Outlook) y del sistema.</p>
+    </div>
+
+    <div class="settings-group">
+      <div class="group-head">
+        <h2 class="group-title">Inteligencia Artificial · NVIDIA NIM</h2>
+        <button type="button" class="btn btn-xs" id="btn-test-ai">Probar conexión</button>
+      </div>
+      <div class="ai-status-box" id="ai-status-box">Comprobando conexión…</div>
+
+      <label class="toggle-row">
+        <span>Activar análisis con IA en la nube</span>
+        <input type="checkbox" id="set-ai-enabled">
+      </label>
+      <label class="toggle-row">
+        <span>Analizar automáticamente cada correo al abrirlo</span>
+        <input type="checkbox" id="set-ai-auto">
+      </label>
+
+      <label class="field">
+        <span>Modelo de análisis automático</span>
+        <select id="set-ai-model"></select>
+      </label>
+      <label class="field">
+        <span>Modelo para SpyFox Bot (Chat)</span>
+        <select id="set-bot-model"></select>
+      </label>
+
+      <form id="form-api-key" class="field">
+        <span>Clave API NVIDIA <small id="key-source-badge" class="muted-xs"></small></span>
+        <div class="inline-add">
+          <input type="password" id="set-api-key" placeholder="nvapi-… (vacío usa .env local)" autocomplete="off">
+          <button type="submit" class="btn btn-primary">Guardar</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="settings-group">
+      <h2 class="group-title">Protección y Heurísticas</h2>
+      <label class="field">
+        <span>Sensibilidad de alertas</span>
+        <select id="set-sensitivity">
+          <option value="relaxed">Relajada (menos alertas, solo riesgo alto claro)</option>
+          <option value="balanced">Equilibrada (recomendada)</option>
+          <option value="strict">Estricta (alerta ante cualquier indicio leve)</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Escudo anti-clics en enlaces</span>
+        <select id="set-link-shield">
+          <option value="high">Solo correos en Alto Riesgo (Rojo)</option>
+          <option value="medium">Correos en Precaución y Alto Riesgo</option>
+          <option value="off">Desactivado</option>
+        </select>
+      </label>
+
+      <form id="form-org-domain" class="field">
+        <span>Dominio de tu institución o empresa (opcional)</span>
+        <div class="inline-add">
+          <input type="text" id="set-org-domain" placeholder="ej. espe.edu.ec o miempresa.com" autocomplete="off">
+          <button type="submit" class="btn">Aplicar</button>
+        </div>
+        <p class="hint">Detecta suplantación de docentes, soporte o áreas que imiten este dominio.</p>
+      </form>
+
+      <label class="toggle-row">
+        <span>Alerta flotante automática en correos peligrosos</span>
+        <input type="checkbox" id="set-auto-alert">
+      </label>
+      <label class="toggle-row">
+        <span>Etiquetar bloqueados y phishing en la bandeja</span>
+        <input type="checkbox" id="set-inbox-hl">
+      </label>
+      <label class="toggle-row">
+        <span>Escanear archivos adjuntos peligrosos</span>
+        <input type="checkbox" id="set-scan-att">
+      </label>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>SpyFox 2.0 · Heurísticas locales + NVIDIA NIM</span>
+  </footer>
+
+  <script src="defaults.js"></script>
+  <script src="analyzer.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

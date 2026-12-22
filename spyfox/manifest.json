@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "SpyFox — Escudo Anti-Phishing con IA",
+  "short_name": "SpyFox",
+  "version": "2.0.0",
+  "description": "Detecta phishing, enlaces falsos y suplantación en Gmail y Outlook Web usando heurísticas avanzadas, IA en la nube (NVIDIA NIM) y bot asistente interactivo.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://integrate.api.nvidia.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "SpyFox — Escudo Anti-Phishing",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://mail.google.com/*",
+        "https://outlook.live.com/*",
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*"
+      ],
+      "js": [
+        "defaults.js",
+        "analyzer.js",
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/icon48.png",
+        "icons/icon128.png",
+        "icons/bot-avatar.png"
+      ],
+      "matches": [
+        "https://mail.google.com/*",
+        "https://outlook.live.com/*",
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*"
+      ]
+    }
+  ]
+}

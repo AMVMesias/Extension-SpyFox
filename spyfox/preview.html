@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpyFox 2.0 · Preview Interactivo (Claro / Oscuro)</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    :root { --page-bg: #f1f5f9; --card-bg: #ffffff; --text: #0f172a; --muted: #64748b; --line: #e2e8f0; }
+    body.dark { --page-bg: #090d16; --card-bg: #111827; --text: #f8fafc; --muted: #94a3b8; --line: #1f2937; }
+    body { margin: 0; padding: 20px; background: var(--page-bg); color: var(--text); font-family: "Inter", "Segoe UI", system-ui, sans-serif; transition: background 0.2s, color 0.2s; }
+    .bar { max-width: 900px; margin: 0 auto 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 12px; background: var(--card-bg); border: 1px solid var(--line); }
+    .bar-left { display: flex; align-items: center; gap: 10px; }
+    .bar img { width: 32px; height: 32px; border-radius: 8px; }
+    .bar button { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: #ea580c; color: #fff; font-weight: 700; cursor: pointer; }
+    .col { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .gmail-msg { background: var(--card-bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+    h2.hP { margin: 0 0 10px; font-size: 18px; }
+    .cab { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .av { width: 32px; height: 32px; border-radius: 50%; background: #f97316; color: #fff; display: grid; place-items: center; font-weight: 700; }
+    .gD { font-weight: 700; }
+    .fecha { margin-left: auto; font-size: 12px; color: var(--muted); }
+    .a3s p { margin: 0 0 8px; line-height: 1.5; }
+    .a3s a { color: #38bdf8; }
+    .aQH { margin-top: 10px; display: flex; gap: 8px; }
+    .aV3 { display: inline-block; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div class="bar-left">
+      <img src="icons/icon128.png" alt="SpyFox">
+      <div>
+        <strong>SpyFox 2.0 · Simulador Gmail (Claro / Oscuro)</strong>
+        <div style="font-size:12px;color:var(--muted)">Haz clic en los chips para abrir el panel con Resumen, Enlaces y Bot IA</div>
+      </div>
+    </div>
+    <button type="button" id="toggle-dark">Alternar Modo Oscuro / Claro</button>
+  </div>
+
+  <div class="col" role="main">
+    <div class="gmail-msg">
+      <h2 class="hP">URGENTE: Cuenta bloqueada en Banco Pichincha</h2>
+      <div class="adn" data-message-id="demo-rojo">
+        <div class="cab">
+          <span class="av">B</span>
+          <span class="gD" email="alertas.pichincha@gmail.com" name="Banco Pichincha Seguridad">Banco Pichincha Seguridad</span>
+          <span class="fecha">Hoy, 09:14</span>
+        </div>
+        <div class="a3s">
+          <p>Estimado cliente: su cuenta será suspendida en 24 horas por actividad inusual.</p>
+          <p>Confirme su contraseña y código OTP de inmediato aquí: <a href="http://pichincha-seguridad.xyz/login">https://www.pichincha.com/verificar</a></p>
+        </div>
+        <div class="aQH"><span class="aV3">comprobante_bloqueo.pdf.exe</span></div>
+      </div>
+    </div>
+
+    <div class="gmail-msg">
+      <h2 class="hP">Encuesta académica pendiente</h2>
+      <div class="adn" data-message-id="demo-amarillo">
+        <div class="cab">
+          <span class="av">E</span>
+          <span class="gD" email="encuestas@forms-academicos.net" name="Encuestas">Encuestas</span>
+          <span class="fecha">Hoy, 11:02</span>
+        </div>
+        <div class="a3s">
+          <p>Completa esta encuesta antes de las 6 pm para actualizar tus preferencias.</p>
+          <p><a href="https://bit.ly/encuesta-demo">Responder encuesta</a></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="gmail-msg">
+      <h2 class="hP">Reunión de avance del proyecto</h2>
+      <div class="adn" data-message-id="demo-verde">
+        <div class="cab">
+          <span class="av">M</span>
+          <span class="gD" email="mlopez@espe.edu.ec" name="María López">María López</span>
+          <span class="fecha">Ayer, 16:40</span>
+        </div>
+        <div class="a3s">
+          <p>Hola, te comparto el documento con las diapositivas actualizadas para mañana.</p>
+          <p><a href="https://docs.google.com/document/d/demo123">Ver presentación</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('toggle-dark').addEventListener('click', function () {
+      document.body.classList.toggle('dark');
+      const isDark = document.body.classList.contains('dark');
+      document.querySelectorAll('.spyfox-root, .spyfox-chip, .spyfox-tira, .spyfox-modal-fondo').forEach(function (n) {
+        n.dataset.spyfoxTheme = isDark ? 'dark' : 'light';
+      });
+    });
+
+    const mockStore = { spyfoxSettings: { theme: 'auto', orgDomain: 'espe.edu.ec', autoAlertHighRisk: false } };
+    window.chrome = {
+      runtime: {
+        id: 'preview',
+        getURL: function (p) { return p; },
+        sendMessage: function (msg, cb) {
+          setTimeout(function () {
+            if (msg.tipo === 'analizar-ia') {
+              if (msg.datos.email.includes('pichincha')) {
+                cb({
+                  estado: 'listo', motor: 'Nemotron 3.5 Lightning 30B', ms: 820,
+                  veredicto: 'phishing', confianza: 97, categoria: 'Suplantación bancaria',
+                  suplanta_a: 'Banco Pichincha',
+                  resumen: 'Este correo es un intento claro de phishing que suplanta a Banco Pichincha desde una cuenta personal de Gmail e incluye un ejecutable malicioso.',
+                  razones: ['El remitente usa gmail.com en lugar de pichincha.com.', 'El enlace finge ser oficial pero lleva a un dominio .xyz sin HTTPS.', 'Adjunta un archivo .pdf.exe diseñado para infectar tu equipo.'],
+                  recomendacion: 'Elimina este correo y bloquea al remitente de inmediato sin abrir enlaces ni adjuntos.'
+                });
+              } else if (msg.datos.email.includes('forms-academicos')) {
+                cb({
+                  estado: 'listo', motor: 'Nemotron 3.5 Lightning 30B', ms: 790,
+                  veredicto: 'sospechoso', confianza: 64, categoria: 'Enlace oculto',
+                  suplanta_a: '',
+                  resumen: 'Remitente externo que usa un acortador bit.ly y presión de tiempo. Conviene verificar antes de abrir.',
+                  razones: ['Usa acortador bit.ly que oculta el destino real.'],
+                  recomendacion: 'Verifica quién envió la encuesta antes de ingresar datos.'
+                });
+              } else {
+                cb({
+                  estado: 'listo', motor: 'Nemotron 3.5 Lightning 30B', ms: 740,
+                  veredicto: 'seguro', confianza: 96, categoria: 'Legítimo',
+                  suplanta_a: '',
+                  resumen: 'Correo legítimo enviado desde el dominio oficial espe.edu.ec con un enlace habitual a Google Docs.',
+                  razones: [],
+                  recomendacion: 'Puedes continuar con normalidad.'
+                });
+              }
+            } else if (msg.tipo === 'bot-chat') {
+              cb({ ok: true, reply: 'Revisé este correo con NVIDIA NIM: el remitente real es ' + msg.emailData.email + '. Mi consejo directo es no hacer clic en enlaces externos sin verificar antes por un canal oficial.' });
+            } else {
+              cb({ ok: true });
+            }
+          }, 250);
+        }
+      },
+      storage: {
+        local: {
+          get: function (k, cb) { cb(mockStore); },
+          set: function (obj, cb) { Object.assign(mockStore, obj); if (cb) cb(); }
+        },
+        onChanged: { addListener: function () {} }
+      }
+    };
+  </script>
+  <script src="defaults.js"></script>
+  <script src="analyzer.js"></script>
+  <script src="content.js"></script>
+</body>
+</html>

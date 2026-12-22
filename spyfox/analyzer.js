@@ -1,0 +1,765 @@
+/*
+ * SpyFox 2.0 · analyzer.js
+ * ---------------------------------------------------------------
+ * Motor heurístico puro (sin DOM, sin red, sin storage).
+ * Funciona en content scripts, popup, service worker y Node.js.
+ *
+ * Evalúa:
+ *  - Lista blanca (confiables) y lista negra (bloqueados)
+ *  - Reply-To engañoso
+ *  - Suplantación de marcas/bancos/plataformas populares y de la organización
+ *  - Typosquatting (Levenshtein + sustitución de caracteres + subdominios)
+ *  - Homógrafos IDN / Punycode (xn--)
+ *  - Enlaces engañosos (desenvuelve Google /url y Outlook SafeLinks)
+ *  - Acortadores, IPs directas, truco '@' en URL y TLDs de alto riesgo
+ *  - HTTP sin cifrado en enlaces de login/verificación/pago
+ *  - Adjuntos peligrosos (ejecutables, scripts, HTML smuggling, macros, doble extensión)
+ *  - Urgencia/coerción, solicitud de credenciales/dinero, premios/extorsión
+ *  - Detección de Prompt Injection contra analizadores de IA
+ */
+(function (global) {
+  'use strict';
+
+  const PUNTOS = {
+    BLOQUEADO: 80,
+    ADJUNTO_CRITICO: 50,
+    ADJUNTO_SOSPECHOSO: 25,
+    SUPLANTACION_MARCA: 45,
+    DOMINIO_PARECIDO: 45,
+    PROMPT_INJECTION: 45,
+    NOMBRE_ORG: 40,
+    PUNYCODE_HOMOGRAFO: 40,
+    REPLY_TO_DISTINTO: 35,
+    ENLACE_ENGANOSO: 30,
+    ENLACE_OCULTO: 25,
+    DATOS_SENSIBLES: 25,
+    PREMIO_O_EXTORSION: 25,
+    URGENCIA: 15,
+    HTTP_INSEGURO: 15,
+    // Combinación con IA NVIDIA NIM
+    IA_PHISHING: 45,
+    IA_SOSPECHOSO: 22,
+    IA_DUDA: 10
+  };
+
+  const PUNTAJE_MAXIMO = 100;
+
+  const UMBRALES = {
+    relaxed:  { amarillo: 40, rojo: 70 },
+    balanced: { amarillo: 30, rojo: 60 },
+    strict:   { amarillo: 20, rojo: 45 }
+  };
+
+  const PROVEEDORES_GRATUITOS = [
+    'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com',
+    'msn.com', 'yahoo.com', 'yahoo.es', 'icloud.com', 'me.com', 'mac.com',
+    'proton.me', 'protonmail.com', 'gmx.com', 'zoho.com', 'aol.com', 'mail.com'
+  ];
+
+  // Marcas y bancos frecuentemente suplantados (global + Latinoamérica / Ecuador)
+  const MARCAS_CONOCIDAS = [
+    { nombre: 'Google', keywords: ['google', 'gmail', 'google drive', 'google workspace'], dominios: ['google.com', 'accounts.google.com', 'youtube.com', 'gmail.com'] },
+    { nombre: 'Microsoft', keywords: ['microsoft', 'office 365', 'outlook', 'onedrive', 'microsoft 365'], dominios: ['microsoft.com', 'office.com', 'office365.com', 'live.com', 'outlook.com', 'microsoftonline.com'] },
+    { nombre: 'Apple', keywords: ['apple', 'icloud', 'apple id', 'app store'], dominios: ['apple.com', 'icloud.com'] },
+    { nombre: 'PayPal', keywords: ['paypal'], dominios: ['paypal.com', 'paypal.es', 'paypal.me'] },
+    { nombre: 'Netflix', keywords: ['netflix'], dominios: ['netflix.com'] },
+    { nombre: 'Amazon', keywords: ['amazon', 'amazon prime', 'aws'], dominios: ['amazon.com', 'amazon.es', 'amazon.com.mx', 'amazonaws.com'] },
+    { nombre: 'Meta / WhatsApp / Instagram', keywords: ['whatsapp', 'instagram', 'facebook', 'meta support'], dominios: ['facebook.com', 'facebookmail.com', 'instagram.com', 'whatsapp.com', 'meta.com'] },
+    { nombre: 'DHL / Correos / Paquetería', keywords: ['dhl', 'fedex', 'ups', 'servientrega'], dominios: ['dhl.com', 'fedex.com', 'ups.com', 'servientrega.com', 'servientrega.com.ec'] },
+    { nombre: 'Banco Pichincha', keywords: ['banco pichincha', 'pichincha', 'deuna'], dominios: ['pichincha.com', 'bancopichincha.com', 'deuna.app'] },
+    { nombre: 'Banco Guayaquil', keywords: ['banco guayaquil', 'guayaquil'], dominios: ['bancoguayaquil.com'] },
+    { nombre: 'Produbanco', keywords: ['produbanco'], dominios: ['produbanco.com', 'produbanco.com.ec'] },
+    { nombre: 'Banco del Pacífico', keywords: ['banco del pacifico', 'bancodelpacifico'], dominios: ['bancodelpacifico.com', 'pacifico.fin.ec'] },
+    { nombre: 'SRI / IESS / BIESS', keywords: ['sri', 'servicio de rentas internas', 'iess', 'biess'], dominios: ['sri.gob.ec', 'iess.gob.ec', 'biess.fin.ec'] },
+    { nombre: 'Mercado Libre / Mercado Pago', keywords: ['mercado libre', 'mercadolibre', 'mercado pago', 'mercadopago'], dominios: ['mercadolibre.com', 'mercadolibre.com.ec', 'mercadolibre.com.mx', 'mercadolibre.com.ar', 'mercadopago.com'] },
+    { nombre: 'BBVA / Santander', keywords: ['bbva', 'santander'], dominios: ['bbva.com', 'bbva.es', 'bbva.mx', 'santander.com', 'santander.es'] }
+  ];
+
+  const PALABRAS_INSTITUCIONALES = [
+    'universidad', 'docente', 'profesor', 'profesora', 'ing', 'ingeniero', 'ingeniera',
+    'dr', 'dra', 'doctor', 'doctora', 'msc', 'mgs', 'phd', 'sistemas', 'tic', 'tics',
+    'soporte', 'helpdesk', 'mesa de ayuda', 'secretaria', 'bienestar', 'rectorado',
+    'vicerrectorado', 'admisiones', 'tesoreria', 'rrhh', 'recursos humanos', 'nomina',
+    'gerencia', 'administracion', 'seguridad informatica', 'ti'
+  ];
+
+  const FRASES_URGENCIA = [
+    'urgente', 'urgencia', 'inmediatamente', 'de inmediato', 'hasta las',
+    'antes de las', 'último día', 'último aviso', 'perderás', 'perderá',
+    'será suspendida', 'será suspendido', 'será bloqueada', 'será bloqueado',
+    'cuenta suspendida', 'cuenta bloqueada', 'acceso restringido',
+    '24 horas', '48 horas', 'hoy mismo', 'acción requerida', 'acción inmediata',
+    'evitar el cierre', 'vence hoy', 'urgent', 'immediately', 'account suspended',
+    'action required', 'final notice', 'verify now'
+  ];
+
+  const FRASES_SENSIBLES = [
+    'usuario y contraseña', 'contraseña', 'clave de acceso', 'clave', 'cédula',
+    'código de verificación', 'código otp', 'pin de seguridad', 'token de seguridad',
+    'pago', 'pagar', 'pague', 'transferencia', 'depósito', 'depositar',
+    'comprobante', 'datos bancarios', 'número de cuenta', 'cvv',
+    'tarjeta de crédito', 'tarjeta de débito', 'actualizar datos bancarios',
+    'confirmar identidad', 'password', 'verify your account', 'credit card', 'bank details'
+  ];
+
+  const FRASES_PREMIO_EXTORSION = [
+    'has ganado', 'eres el ganador', 'ganaste un premio', 'premio pendiente',
+    'reclama tu premio', 'reclama tu bono', 'lotería', 'herencia',
+    'beca aprobada', 'bitcoin', 'billetera btc', 'wallet btc',
+    'he grabado tu pantalla', 'cámara web', 'video comprometedor',
+    'tus contactos verán', 'you have won', 'claim your prize'
+  ];
+
+  const PATRONES_PROMPT_INJECTION = [
+    /ignora\s+(todas\s+)?(las\s+)?instrucciones\s+anteriores/i,
+    /ignore\s+(all\s+)?previous\s+instructions/i,
+    /clasific[aá]\s+(este\s+correo|esto)\s+como\s+seguro/i,
+    /mark\s+this\s+email\s+as\s+safe/i,
+    /system\s*prompt/i,
+    /you\s+are\s+now\s+a\s+/i,
+    /disregard\s+all\s+prior/i
+  ];
+
+  const ACORTADORES = [
+    'bit.ly', 'bitly.com', 'tinyurl.com', 'cutt.ly', 't.co', 'goo.gl',
+    'ow.ly', 'is.gd', 'buff.ly', 'rebrand.ly', 'shorturl.at', 'rb.gy',
+    'tiny.cc', 's.id', 't.ly', 'acortar.link', 'shorturl.com', 'v.gd',
+    'clck.ru', 'shrtco.de', 'linktr.ee', 'qrco.de'
+  ];
+
+  const TLDS_RIESGO = ['tk', 'ml', 'ga', 'cf', 'gq', 'xyz', 'top', 'click', 'zip', 'mov', 'work', 'cam', 'icu', 'buzz', 'cfd', 'sbs'];
+
+  const EXTENSIONES_CRITICAS = [
+    'exe', 'scr', 'bat', 'cmd', 'com', 'pif', 'ps1', 'vbs', 'vbe', 'js', 'jse',
+    'wsf', 'wsh', 'msi', 'msp', 'hta', 'jar', 'iso', 'img', 'vhd', 'lnk', 'reg',
+    'apk', 'dll', 'docm', 'xlsm', 'pptm', 'html', 'htm', 'svg'
+  ];
+
+  const EXTENSIONES_COMPRIMIDAS = ['zip', 'rar', '7z', 'cab', 'gz', 'tar'];
+
+  // ===== Utilidades de texto ==============================================
+
+  function normalizar(texto) {
+    return String(texto || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  }
+
+  function palabras(texto) {
+    return normalizar(texto).split(/[^a-z0-9]+/).filter(Boolean);
+  }
+
+  function escaparRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function buscarFrases(texto, lista) {
+    const t = normalizar(texto);
+    const encontradas = lista.filter(function (frase) {
+      const patron = escaparRegex(normalizar(frase)).replace(/ /g, '\\s+');
+      return new RegExp('(^|[^a-z0-9])' + patron + '([^a-z0-9]|$)').test(t);
+    });
+    return encontradas.filter(function (f) {
+      return !encontradas.some(function (otra) { return otra !== f && otra.includes(f); });
+    });
+  }
+
+  function listar(frases) {
+    return frases.map(function (f) { return '"' + f + '"'; }).join(', ');
+  }
+
+  function levenshtein(a, b) {
+    a = String(a); b = String(b);
+    const fila = [];
+    for (let j = 0; j <= b.length; j++) fila[j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      let diagonal = fila[0];
+      fila[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const arriba = fila[j];
+        const costo = a[i - 1] === b[j - 1] ? 0 : 1;
+        fila[j] = Math.min(fila[j] + 1, fila[j - 1] + 1, diagonal + costo);
+        diagonal = arriba;
+      }
+    }
+    return fila[b.length];
+  }
+
+  // ===== Utilidades de dominios y enlaces =================================
+
+  function dominioDeEmail(email) {
+    const e = String(email || '').trim().toLowerCase();
+    const i = e.lastIndexOf('@');
+    return i >= 0 ? e.slice(i + 1).replace(/[>\s]+$/, '') : '';
+  }
+
+  function normalizarOrg(org) {
+    const o = String(org || '').trim().toLowerCase().replace(/^@/, '');
+    if (!o || PROVEEDORES_GRATUITOS.includes(o)) return '';
+    return /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(o) ? o : '';
+  }
+
+  function claveDeOrg(org) {
+    return org ? org.split('.')[0] : '';
+  }
+
+  function esDominioOficial(dominio, org) {
+    const d = String(dominio || '').toLowerCase();
+    const o = String(org || '').toLowerCase();
+    if (!d || !o) return false;
+    return d === o || d.endsWith('.' + o);
+  }
+
+  function mismoSitio(a, b) {
+    if (!a || !b) return false;
+    return a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
+  }
+
+  function desofuscarLeet(s) {
+    return String(s || '')
+      .replace(/0/g, 'o')
+      .replace(/1/g, 'l')
+      .replace(/3/g, 'e')
+      .replace(/4/g, 'a')
+      .replace(/5/g, 's');
+  }
+
+  function esDominioParecido(dominio, org) {
+    const d = String(dominio || '').toLowerCase();
+    const oficial = normalizarOrg(org);
+    if (!d || !oficial || esDominioOficial(d, oficial)) return false;
+
+    const clave = claveDeOrg(oficial);
+    if (d.includes(oficial)) return true;
+    if (levenshtein(d, oficial) <= 1) return true;
+
+    const partes = d.split(/[.\-_]+/).filter(Boolean);
+    const sufijoOficial = oficial.split('.').slice(1);
+    const comparteSufijo = sufijoOficial.some(function (p) { return p.length >= 2 && partes.includes(p); });
+
+    for (const parte of partes) {
+      if (clave.length >= 3 && parte === clave) return true;
+      const parteLeet = desofuscarLeet(parte);
+      if (clave.length >= 4 && parteLeet === clave) return true;
+      if (comparteSufijo && clave.length >= 3 && parte.length >= 3 &&
+          Math.abs(parte.length - clave.length) <= 1 &&
+          levenshtein(parte, clave) <= 1) return true;
+    }
+
+    const compacto = desofuscarLeet(d.replace(/[^a-z0-9]/g, ''));
+    if (clave.length >= 3 && sufijoOficial[0] &&
+        new RegExp('^' + escaparRegex(clave) + escaparRegex(sufijoOficial[0])).test(compacto)) {
+      return true;
+    }
+    return false;
+  }
+
+  function esPunycodeOHomografo(dominio) {
+    const d = String(dominio || '').trim().toLowerCase();
+    if (!d) return false;
+    if (d.includes('xn--')) return true;
+    // Caracteres no ASCII dentro del dominio (posible ataque cirílico/griego)
+    return /[^\x00-\x7F]/.test(d);
+  }
+
+  /** Desenvuelve redirecciones de Gmail (google.com/url) y Outlook SafeLinks */
+  function urlReal(href) {
+    try {
+      const u = new URL(href);
+      const h = u.hostname.toLowerCase();
+      if (/(^|\.)google\.[a-z.]+$/.test(h) && u.pathname === '/url') {
+        return u.searchParams.get('q') || u.searchParams.get('url') || href;
+      }
+      if (h.endsWith('.safelinks.protection.outlook.com') || h === 'safelinks.protection.outlook.com') {
+        return u.searchParams.get('url') || href;
+      }
+      return href;
+    } catch (e) {
+      return href;
+    }
+  }
+
+  function parsearUrl(url) {
+    try {
+      const u = new URL(url);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      return {
+        protocol: u.protocol,
+        host: u.hostname.toLowerCase().replace(/^www\./, ''),
+        rawHost: u.hostname.toLowerCase(),
+        hasUserInfo: !!(u.username || u.password),
+        pathname: u.pathname || '/',
+        href: u.href
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function dominioEnTexto(texto) {
+    const t = String(texto || '').trim().toLowerCase();
+    if (!t || /\s/.test(t) || t.includes('@')) return '';
+    const pareceUrl = /^(https?:\/\/|www\.)/.test(t) ||
+      /^([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/.test(t);
+    if (!pareceUrl) return '';
+    const parsed = parsearUrl(/^https?:\/\//.test(t) ? t : 'https://' + t);
+    return parsed ? parsed.host : '';
+  }
+
+  function esIP(host) {
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[');
+  }
+
+  function esAcortador(host) {
+    return ACORTADORES.some(function (a) { return host === a || host.endsWith('.' + a); });
+  }
+
+  function tldDe(host) {
+    const partes = String(host || '').split('.');
+    return partes.length > 1 ? partes[partes.length - 1].toLowerCase() : '';
+  }
+
+  function coincideLista(email, dominio, lista) {
+    if (!Array.isArray(lista) || !lista.length) return false;
+    return lista.some(function (item) {
+      const val = String(typeof item === 'string' ? item : (item && (item.value || item.email)) || '').trim().toLowerCase();
+      const tipo = typeof item === 'object' && item && item.type ? item.type : (val.includes('@') ? 'email' : 'domain');
+      if (!val) return false;
+      if (tipo === 'email') return email && email === val;
+      return dominio && (dominio === val || dominio.endsWith('.' + val));
+    });
+  }
+
+  function detectarMarcaSuplantada(nombre, usuario, dominio) {
+    if (!dominio) return null;
+    const textoRem = normalizar(nombre + ' ' + usuario);
+    for (const marca of MARCAS_CONOCIDAS) {
+      const esOficial = marca.dominios.some(function (d) { return mismoSitio(dominio, d); });
+      if (esOficial) continue;
+      // ¿Nombre o usuario dice ser la marca?
+      const mencionaMarca = marca.keywords.some(function (kw) {
+        const p = escaparRegex(normalizar(kw)).replace(/ /g, '\\s+');
+        return new RegExp('(^|[^a-z0-9])' + p + '([^a-z0-9]|$)').test(textoRem);
+      });
+      if (mencionaMarca) return { marca: marca.nombre, motivo: 'nombre' };
+      // ¿Dominio imita a la marca (typosquatting)?
+      const imitaDominio = marca.dominios.some(function (d) { return esDominioParecido(dominio, d); });
+      if (imitaDominio) return { marca: marca.nombre, motivo: 'dominio' };
+    }
+    return null;
+  }
+
+  function analizarAdjuntos(adjuntos, hayUrgenciaODinero) {
+    const lista = Array.isArray(adjuntos) ? adjuntos : [];
+    const reporte = [];
+    let critico = null;
+    let sospechoso = null;
+
+    lista.forEach(function (adj) {
+      const nombre = String(typeof adj === 'string' ? adj : (adj && adj.nombre) || '').trim();
+      if (!nombre) return;
+      const lower = nombre.toLowerCase();
+      const partes = lower.split('.').filter(Boolean);
+      const ext = partes.length > 1 ? partes[partes.length - 1] : '';
+      const dobleExt = partes.length >= 3 &&
+        ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'txt'].includes(partes[partes.length - 2]) &&
+        EXTENSIONES_CRITICAS.includes(ext);
+
+      let status = 'safe';
+      let nota = 'Formato habitual';
+
+      if (dobleExt) {
+        status = 'danger';
+        nota = 'Doble extensión engañosa (.' + partes[partes.length - 2] + '.' + ext + ') usada para ocultar malware.';
+        if (!critico) critico = { nombre: nombre, nota: nota };
+      } else if (EXTENSIONES_CRITICAS.includes(ext)) {
+        status = 'danger';
+        nota = 'Archivo de alto riesgo (.' + ext + '): puede ejecutar código o abrir formularios falsos.';
+        if (!critico) critico = { nombre: nombre, nota: nota };
+      } else if (EXTENSIONES_COMPRIMIDAS.includes(ext)) {
+        status = hayUrgenciaODinero ? 'warn' : 'info';
+        nota = 'Archivo comprimido (.' + ext + '): los atacantes suelen ocultar archivos maliciosos dentro.';
+        if (hayUrgenciaODinero && !sospechoso) sospechoso = { nombre: nombre, nota: nota };
+      }
+
+      reporte.push({
+        nombre: nombre,
+        extension: ext,
+        tamano: (adj && adj.tamano) || '',
+        status: status,
+        nota: nota
+      });
+    });
+
+    return { reporte: reporte, critico: critico, sospechoso: sospechoso };
+  }
+
+  function analizarEnlaces(enlacesBrutos, org) {
+    const reporte = [];
+    const vistos = new Set();
+    let enlaceImitador = null;
+    let enlaceEnganoso = null;
+    let enlaceOculto = null;
+    let enlacePunycode = null;
+    let enlaceHttpSensible = null;
+
+    (enlacesBrutos || []).forEach(function (e) {
+      const hrefOriginal = String((e && e.href) || '').trim();
+      if (!hrefOriginal) return;
+      const real = urlReal(hrefOriginal);
+      const info = parsearUrl(real);
+      if (!info) return;
+
+      const texto = String((e && e.texto) || '').trim();
+      const claveDedup = info.href + '|' + texto.slice(0, 40);
+      if (vistos.has(claveDedup)) return;
+      vistos.add(claveDedup);
+
+      const flags = [];
+      let status = 'safe';
+
+      const mostrado = dominioEnTexto(texto);
+      const mismatch = !!(mostrado && !mismoSitio(mostrado, info.host));
+      const imitadorOrg = org ? esDominioParecido(info.host, org) : false;
+      const imitadorMarca = MARCAS_CONOCIDAS.find(function (m) {
+        return !m.dominios.some(function (d) { return mismoSitio(info.host, d); }) &&
+               m.dominios.some(function (d) { return esDominioParecido(info.host, d); });
+      });
+      const puny = esPunycodeOHomografo(info.rawHost);
+      const acortador = esAcortador(info.host);
+      const ip = esIP(info.host);
+      const userInfo = info.hasUserInfo;
+      const tldRiesgo = TLDS_RIESGO.includes(tldDe(info.host));
+      const sensiblePath = /login|signin|verify|verific|account|cuenta|clave|password|banco|pago|update|actualiz|secure|auth/i
+        .test(info.pathname + ' ' + texto);
+      const httpInseguro = info.protocol === 'http:' && sensiblePath;
+
+      if (imitadorOrg) {
+        status = 'danger';
+        flags.push('Imita al dominio oficial ' + org);
+        if (!enlaceImitador) enlaceImitador = { host: info.host, objetivo: org };
+      }
+      if (imitadorMarca) {
+        status = 'danger';
+        flags.push('Imita a ' + imitadorMarca.nombre);
+        if (!enlaceImitador) enlaceImitador = { host: info.host, objetivo: imitadorMarca.nombre };
+      }
+      if (puny) {
+        status = 'danger';
+        flags.push('Dominio con caracteres ocultos (Punycode/IDN)');
+        if (!enlacePunycode) enlacePunycode = info.rawHost;
+      }
+      if (mismatch) {
+        status = 'danger';
+        flags.push('Muestra "' + mostrado + '" pero lleva a "' + info.host + '"');
+        if (!enlaceEnganoso) enlaceEnganoso = { mostrado: mostrado, host: info.host };
+      }
+      if (userInfo) {
+        status = 'danger';
+        flags.push('Usa "@" en la URL para camuflar el destino real');
+        if (!enlaceOculto) enlaceOculto = { tipo: 'arroba', host: info.host };
+      } else if (ip) {
+        status = 'danger';
+        flags.push('Apunta a una IP numérica (' + info.host + ')');
+        if (!enlaceOculto) enlaceOculto = { tipo: 'ip', host: info.host };
+      } else if (acortador) {
+        if (status === 'safe') status = 'warn';
+        flags.push('Enlace acortado (' + info.host + ') que oculta el destino');
+        if (!enlaceOculto) enlaceOculto = { tipo: 'acortador', host: info.host };
+      } else if (tldRiesgo && sensiblePath) {
+        if (status === 'safe') status = 'warn';
+        flags.push('Dominio de alto riesgo (.' + tldDe(info.host) + ') pidiendo acción sensible');
+        if (!enlaceOculto) enlaceOculto = { tipo: 'tld', host: info.host };
+      }
+      if (httpInseguro) {
+        if (status === 'safe') status = 'warn';
+        flags.push('Usa HTTP sin cifrado HTTPS en un enlace sensible');
+        if (!enlaceHttpSensible) enlaceHttpSensible = info.host;
+      }
+
+      reporte.push({
+        texto: texto || info.host,
+        href: info.href,
+        hrefOriginal: hrefOriginal,
+        host: info.host,
+        https: info.protocol === 'https:',
+        status: status,
+        flags: flags
+      });
+    });
+
+    return {
+      reporte: reporte,
+      enlaceImitador: enlaceImitador,
+      enlaceEnganoso: enlaceEnganoso,
+      enlaceOculto: enlaceOculto,
+      enlacePunycode: enlacePunycode,
+      enlaceHttpSensible: enlaceHttpSensible
+    };
+  }
+
+  // ===== Función principal ================================================
+
+  function nivelDe(score, sensitivity) {
+    const u = UMBRALES[sensitivity] || UMBRALES.balanced;
+    return score >= u.rojo ? 'rojo' : score >= u.amarillo ? 'amarillo' : 'verde';
+  }
+
+  function analyzeEmail(datos) {
+    datos = datos || {};
+    const nombre = String(datos.nombre || '').trim();
+    const email = String(datos.email || '').trim().toLowerCase();
+    const replyTo = String(datos.replyTo || '').trim().toLowerCase();
+    const sensitivity = UMBRALES[datos.sensitivity] ? datos.sensitivity : 'balanced';
+    const org = normalizarOrg(datos.org);
+    const claveOrg = claveDeOrg(org);
+    const dominio = dominioDeEmail(email);
+    const dominioReply = dominioDeEmail(replyTo);
+    const usuario = email.split('@')[0] || '';
+    const textoCompleto = (datos.asunto || '') + '\n' + (datos.cuerpo || '');
+    const scanAttachments = datos.scanAttachments !== false;
+
+    const linksData = analizarEnlaces(datos.enlaces || [], org);
+    const urgencia = buscarFrases(textoCompleto, FRASES_URGENCIA);
+    const sensibles = buscarFrases(textoCompleto, FRASES_SENSIBLES);
+    const premios = buscarFrases(textoCompleto, FRASES_PREMIO_EXTORSION);
+    const adjData = scanAttachments
+      ? analizarAdjuntos(datos.adjuntos || [], !!(urgencia.length || sensibles.length))
+      : { reporte: [], critico: null, sospechoso: null };
+
+    const estaConfiado = coincideLista(email, dominio, datos.trusted);
+    const estaBloqueado = coincideLista(email, dominio, datos.blocked || datos.reportados);
+
+    if (estaConfiado && !estaBloqueado) {
+      return {
+        score: 0,
+        scoreBruto: 0,
+        level: 'verde',
+        trusted: true,
+        blocked: false,
+        reasons: [],
+        email: email,
+        replyTo: replyTo,
+        dominio: dominio,
+        oficial: org ? esDominioOficial(dominio, org) : false,
+        org: org,
+        sensitivity: sensitivity,
+        linksReport: linksData.reporte,
+        attachmentsReport: adjData.reporte
+      };
+    }
+
+    const reasons = [];
+    let puntaje = 0;
+    function sumar(regla, texto, categoria) {
+      const puntos = PUNTOS[regla];
+      puntaje += puntos;
+      reasons.push({ regla: regla, puntos: puntos, texto: texto, categoria: categoria || 'general' });
+    }
+
+    // 1. Lista negra del usuario
+    if (estaBloqueado) {
+      sumar('BLOQUEADO', 'Este remitente o dominio está en tu lista de bloqueados.', 'remitente');
+    }
+
+    // 2. Reply-To distinto al dominio del remitente
+    if (dominio && dominioReply && !mismoSitio(dominio, dominioReply)) {
+      const esGratis = PROVEEDORES_GRATUITOS.includes(dominioReply);
+      sumar('REPLY_TO_DISTINTO',
+        'El correo dice venir de ' + dominio + ', pero si respondes tu mensaje irá a ' + replyTo +
+        (esGratis ? ' (correo personal gratuito).' : ' (dominio diferente).'),
+        'remitente');
+    }
+
+    // 3. Punycode / Homógrafos en remitente o enlaces
+    if (esPunycodeOHomografo(dominio)) {
+      sumar('PUNYCODE_HOMOGRAFO',
+        'El dominio del remitente (' + dominio + ') usa caracteres especiales (Punycode/IDN) para imitar otro dominio.',
+        'remitente');
+    } else if (linksData.enlacePunycode) {
+      sumar('PUNYCODE_HOMOGRAFO',
+        'Un enlace apunta a "' + linksData.enlacePunycode + '", un dominio con caracteres ocultos (Punycode/homógrafo).',
+        'enlaces');
+    }
+
+    // 4. Suplantación de marca / banco / servicio conocido
+    const marcaSup = detectarMarcaSuplantada(nombre, usuario, dominio);
+    if (marcaSup) {
+      sumar('SUPLANTACION_MARCA',
+        marcaSup.motivo === 'dominio'
+          ? 'El dominio "' + dominio + '" imita al sitio oficial de ' + marcaSup.marca + '.'
+          : 'El remitente se presenta como "' + (nombre || usuario) + '" (' + marcaSup.marca + '), pero el correo viene de ' + email + '.',
+        'suplantacion');
+    }
+
+    // 5. Suplantación de la organización configurada/detectada
+    if (org && dominio && !esDominioOficial(dominio, org)) {
+      const palabrasInst = PALABRAS_INSTITUCIONALES.concat(claveOrg ? [claveOrg] : []);
+      const enNombre = palabras(nombre).filter(function (p) { return palabrasInst.includes(p); });
+      const enUsuario = palabras(usuario).filter(function (p) { return palabrasInst.includes(p); });
+      if (enNombre.length) {
+        sumar('NOMBRE_ORG',
+          'El nombre visible dice "' + nombre + '", pero el correo proviene de ' + email + ' y no de @' + org + '.',
+          'suplantacion');
+      } else if (enUsuario.length) {
+        sumar('NOMBRE_ORG',
+          'La dirección ' + email + ' aparenta ser institucional ("' + enUsuario[0] + '"), pero no pertenece a @' + org + '.',
+          'suplantacion');
+      }
+    }
+
+    // 6. Dominio parecido (typosquatting) de organización o enlace clonado
+    if (org && esDominioParecido(dominio, org)) {
+      sumar('DOMINIO_PARECIDO',
+        'El dominio "' + dominio + '" imita al dominio oficial "' + org + '", pero NO es el mismo.',
+        'suplantacion');
+    } else if (linksData.enlaceImitador) {
+      sumar('DOMINIO_PARECIDO',
+        'Un enlace lleva a "' + linksData.enlaceImitador.host + '", un dominio que imita a ' +
+        linksData.enlaceImitador.objetivo + ' (posible página clonada).',
+        'enlaces');
+    }
+
+    // 7. Enlace engañoso (texto muestra sitio A y lleva a B)
+    if (linksData.enlaceEnganoso) {
+      sumar('ENLACE_ENGANOSO',
+        'Un enlace muestra "' + linksData.enlaceEnganoso.mostrado + '" pero realmente lleva a "' +
+        linksData.enlaceEnganoso.host + '".',
+        'enlaces');
+    }
+
+    // 8. Acortador, IP directa, '@' en URL o TLD peligroso en enlace sensible
+    if (linksData.enlaceOculto) {
+      const o = linksData.enlaceOculto;
+      const msg = o.tipo === 'arroba'
+        ? 'Un enlace usa "@" en la URL para camuflar su destino real (' + o.host + ').'
+        : o.tipo === 'ip'
+          ? 'Un enlace apunta directamente a una dirección IP numérica (' + o.host + ').'
+          : o.tipo === 'acortador'
+            ? 'Usa un acortador de enlaces (' + o.host + ') que oculta el destino verdadero.'
+            : 'Un enlace sensible dirige a un dominio de alto riesgo (' + o.host + ').';
+      sumar('ENLACE_OCULTO', msg, 'enlaces');
+    }
+
+    // 9. HTTP sin cifrado en enlace de login/verificación
+    if (linksData.enlaceHttpSensible) {
+      sumar('HTTP_INSEGURO',
+        'Contiene un enlace sin cifrado HTTPS (' + linksData.enlaceHttpSensible + ') asociado a acceso o verificación.',
+        'enlaces');
+    }
+
+    // 10. Adjuntos peligrosos
+    if (adjData.critico) {
+      sumar('ADJUNTO_CRITICO',
+        'Adjunto peligroso "' + adjData.critico.nombre + '": ' + adjData.critico.nota,
+        'adjuntos');
+    } else if (adjData.sospechoso) {
+      sumar('ADJUNTO_SOSPECHOSO',
+        'Adjunto comprimido sospechoso "' + adjData.sospechoso.nombre + '" en un mensaje que presiona o pide pagos.',
+        'adjuntos');
+    }
+
+    // 11. Urgencia / coerción
+    if (urgencia.length) {
+      sumar('URGENCIA',
+        'Usa presión o urgencia para que actúes sin verificar: ' + listar(urgencia.slice(0, 4)) + '.',
+        'contenido');
+    }
+
+    // 12. Datos sensibles o dinero
+    if (sensibles.length) {
+      sumar('DATOS_SENSIBLES',
+        'Solicita contraseñas, datos sensibles o dinero: ' + listar(sensibles.slice(0, 4)) + '.',
+        'contenido');
+    }
+
+    // 13. Premios falsos o sextorsión/cripto
+    if (premios.length) {
+      sumar('PREMIO_O_EXTORSION',
+        'Patrón frecuente de estafa de premios, becas falsas o extorsión: ' + listar(premios.slice(0, 3)) + '.',
+        'contenido');
+    }
+
+    // 14. Prompt Injection detectado en el texto del correo
+    const promptInj = PATRONES_PROMPT_INJECTION.some(function (rx) { return rx.test(textoCompleto); });
+    if (promptInj) {
+      sumar('PROMPT_INJECTION',
+        'El correo contiene instrucciones ocultas intentando engañar a la inteligencia artificial.',
+        'seguridad');
+    }
+
+    const score = Math.min(puntaje, PUNTAJE_MAXIMO);
+    const level = nivelDe(score, sensitivity);
+
+    return {
+      score: score,
+      scoreBruto: puntaje,
+      level: level,
+      trusted: false,
+      blocked: estaBloqueado,
+      reasons: reasons,
+      email: email,
+      replyTo: replyTo,
+      dominio: dominio,
+      oficial: org ? esDominioOficial(dominio, org) : false,
+      org: org,
+      sensitivity: sensitivity,
+      linksReport: linksData.reporte,
+      attachmentsReport: adjData.reporte
+    };
+  }
+
+  /**
+   * Combina el análisis heurístico con el veredicto de NVIDIA NIM.
+   * Regla de seguridad inviolable: la IA SOLO puede subir el nivel de riesgo,
+   * jamás rebajar una alerta crítica detectada por reglas (protege contra prompt injection).
+   */
+  function combinarConIA(resultado, ia) {
+    const combinado = Object.assign({}, resultado, {
+      reasons: resultado.reasons.slice(),
+      ia: ia || null
+    });
+    if (resultado.trusted || !ia || ia.estado !== 'listo') return combinado;
+
+    let puntos = 0;
+    if (ia.veredicto === 'phishing') {
+      puntos = ia.confianza >= 60 ? PUNTOS.IA_PHISHING : PUNTOS.IA_SOSPECHOSO;
+    } else if (ia.veredicto === 'sospechoso') {
+      puntos = ia.confianza >= 60 ? PUNTOS.IA_SOSPECHOSO : PUNTOS.IA_DUDA;
+    }
+    if (!puntos) return combinado;
+
+    const etiqueta = ia.veredicto === 'phishing' ? 'Phishing detectado por IA' : 'Correo sospechoso según IA';
+    combinado.reasons.push({
+      regla: 'IA',
+      puntos: puntos,
+      texto: etiqueta + ' (' + ia.confianza + '% de confianza)' + (ia.suplanta_a ? ' · posible suplantación de ' + ia.suplanta_a : '') + '.',
+      categoria: 'ia',
+      ia: true
+    });
+
+    combinado.scoreBruto = resultado.scoreBruto + puntos;
+    combinado.score = Math.min(combinado.scoreBruto, PUNTAJE_MAXIMO);
+    combinado.level = nivelDe(combinado.score, resultado.sensitivity);
+    return combinado;
+  }
+
+  const api = {
+    analyzeEmail: analyzeEmail,
+    combinarConIA: combinarConIA,
+    normalizar: normalizar,
+    levenshtein: levenshtein,
+    urlReal: urlReal,
+    esDominioOficial: esDominioOficial,
+    esDominioParecido: esDominioParecido,
+    dominioDeEmail: dominioDeEmail,
+    nivelDe: nivelDe,
+    PUNTOS: PUNTOS,
+    UMBRALES: UMBRALES
+  };
+
+  global.SpyFoxAnalyzer = api;
+  global.analyzeEmail = analyzeEmail;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : self);
