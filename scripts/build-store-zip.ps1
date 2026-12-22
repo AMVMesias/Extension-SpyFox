@@ -39,5 +39,11 @@ if ($leaks) {
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
 Remove-Item $stage -Recurse -Force
 
+# Sincroniza automáticamente el paquete con la landing web (Vercel)
+$webDownloads = Join-Path $root 'docs\downloads'
+if (-not (Test-Path $webDownloads)) { New-Item -ItemType Directory -Path $webDownloads -Force | Out-Null }
+$webZipPath = Join-Path $webDownloads ("spyfox-store-v$($manifest.version).zip")
+Copy-Item -Path $zipPath -Destination $webZipPath -Force
+
 $sizeKB = [Math]::Round((Get-Item $zipPath).Length / 1KB, 1)
-Write-Host "OK: paquete listo en $zipPath ($sizeKB KB)"
+Write-Host "OK: paquete listo en $zipPath y sincronizado en $webZipPath ($sizeKB KB)"
