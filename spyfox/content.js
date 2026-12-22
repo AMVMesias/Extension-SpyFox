@@ -31,7 +31,7 @@
   const MAX_SEEN = 1000;
   const MAX_ALERTS = 500;
   const MAX_VERDICTS = 250;
-  const VERDICT_SCHEMA_VERSION = 3;
+  const VERDICT_SCHEMA_VERSION = 4;
   const AUTO_CONCURRENCY = 3;
   const BULK_CONCURRENCY = 3;
   const DEBOUNCE_MS = 320;
@@ -1325,7 +1325,8 @@
     const badgeCls = res.trusted ? 'confiado' : res.level;
     const badgeTxt = res.trusted ? 'CONFIABLE' : res.blocked ? 'BLOQUEADO' : LEVEL_BADGES[res.level];
     top.appendChild(el('span', 'spyfox-badge spyfox-badge-' + badgeCls, badgeTxt));
-    if (res.ia && res.ia.estado === 'listo' && res.ia.categoria) {
+    if (res.ia && res.ia.estado === 'listo' && res.ia.categoria &&
+        (res.level !== 'verde' || res.ia.veredicto === 'seguro')) {
       top.appendChild(el('span', 'spyfox-badge spyfox-badge-' + badgeCls, res.ia.categoria));
     }
     main.appendChild(top);
@@ -1409,8 +1410,10 @@
     }
 
     // Listo
+    const vCls = ia.veredicto === 'phishing' ? 'is-danger' : ia.veredicto === 'sospechoso' ? 'is-warn' : 'is-safe';
+    card.classList.add(vCls);
     const vTxt = ia.veredicto === 'phishing' ? 'Phishing' : ia.veredicto === 'sospechoso' ? 'Sospechoso' : 'Seguro';
-    head.appendChild(el('span', 'spyfox-ia-chip', vTxt + ' · ' + ia.confianza + '%'));
+    head.appendChild(el('span', 'spyfox-ia-chip ' + vCls, vTxt + ' · ' + ia.confianza + '%'));
     card.appendChild(head);
 
     if (ia.resumen) card.appendChild(el('p', 'spyfox-ia-summary', ia.resumen));
@@ -1444,67 +1447,18 @@
   }
 
   function renderSummaryTab(body, entrada, res) {
-    // 1. Remitente real
-    const senderSec = el('div');
-    senderSec.appendChild(el('div', 'spyfox-sec-title', 'Identidad del remitente'));
-    const card = el('div', 'spyfox-card spyfox-sender-row');
-    const mailLine = el('div', 'spyfox-email-big');
-    const at = entrada.datos.email.lastIndexOf('@');
-    if (at >= 0) {
-      mailLine.appendChild(document.createTextNode(entrada.datos.email.slice(0, at + 1)));
-      const domSpan = el('span', res.oficial || res.level === 'verde' ? 'spyfox-dom-ok' : 'spyfox-dom-warn',
-        entrada.datos.email.slice(at + 1));
-      mailLine.appendChild(domSpan);
-    } else {
-      mailLine.textContent = entrada.datos.email;
-    }
-    card.appendChild(mailLine);
-    if (entrada.datos.nombre && entrada.datos.nombre.toLowerCase() !== entrada.datos.email) {
-      card.appendChild(el('div', 'spyfox-sender-meta', 'Nombre visible: ' + entrada.datos.nombre));
-    }
-
-    // Relación histórica + Reputación en vivo del dominio (Tranco + ICANN RDAP + Google DNS)
-    const relRow = el('div', 'spyfox-rel-row');
-    const rep = res.domainRep;
-    const tdb = res.trustedDbInfo;
-    if (tdb && tdb.rank > 0) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '★ Top #' + tdb.rank.toLocaleString('es-EC')));
-    } else if (res.plataformaOficial) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Dominio verificado'));
-    }
-    if (rep && rep.ok) {
-      if (typeof rep.ageDays === 'number' && rep.ageDays < 30) {
-        relRow.appendChild(el('span', 'spyfox-rel-pill is-new', '⚠ Dominio nuevo (' + rep.ageDays + ' días)'));
-      } else if (rep.registeredYear && rep.ageYears >= 1) {
-        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '🏛 ' + rep.ageYears + ' años (' + rep.registeredYear + ')'));
-      }
-      if (rep.hasDmarc) {
-        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '✓ DMARC' + (rep.dmarcPolicy ? ': ' + rep.dmarcPolicy : '')));
-      }
-      if (rep.hasSpf) {
-        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '✓ SPF'));
-      }
-    }
-    if (res.firstTimeSender) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-new', 'Primer contacto externo'));
-    } else if (res.senderSeenCount >= 2) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Habitual (' + res.senderSeenCount + ')'));
-    }
-    if (res.trackers && res.trackers.length) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-track', '👁 ' + res.trackers.length + (res.trackers.length === 1 ? ' rastreador' : ' rastreadores')));
-    }
-    if (relRow.childElementCount) card.appendChild(relRow);
-
+    // 1. Alerta puntual de Reply-To distinto (dato oculto en Gmail/Outlook que sí requiere atención)
     if (entrada.datos.replyTo && ANALYZER.dominioDeEmail(entrada.datos.replyTo) !== res.dominio) {
-      card.appendChild(el('div', 'spyfox-replyto-alert', '⚠ Si respondes, el correo irá a: ' + entrada.datos.replyTo));
+      body.appendChild(el('div', 'spyfox-replyto-alert', '⚠ Si respondes, el correo irá a: ' + entrada.datos.replyTo));
     }
-    senderSec.appendChild(card);
-    body.appendChild(senderSec);
 
-    // 1b. Desglose Explicable XAI por Pilares (literatura SHAP / XAI)
+    // 2. Análisis conductual IA NVIDIA NIM (protagonista del resumen; la validación técnica de dominio/SPF/DMARC/RDAP sigue corriendo internamente)
+    body.appendChild(buildIACard(entrada));
+
+    // 3. Desglose Explicable XAI por Pilares (solo cuando existe riesgo real: precaución o peligro)
     const xp = res.xaiPillars;
     const xaiSum = xp ? (xp.identidad + xp.enlacesHtml + xp.psicologia + xp.ia) : 0;
-    if (xaiSum > 0) {
+    if (res.level !== 'verde' && xaiSum > 0) {
       const xaiBox = el('div', 'spyfox-xai-card');
       xaiBox.appendChild(el('div', 'spyfox-sec-title', 'Desglose explicable del riesgo (XAI)'));
       const bar = el('div', 'spyfox-xai-bar');
@@ -1530,10 +1484,7 @@
       body.appendChild(xaiBox);
     }
 
-    // 2. IA NVIDIA NIM
-    body.appendChild(buildIACard(entrada));
-
-    // 3. Señales heurísticas
+    // 4. Señales detectadas
     const sigSec = el('div');
     sigSec.appendChild(el('div', 'spyfox-sec-title', 'Señales detectadas (' + res.reasons.length + ')'));
     if (res.reasons.length) {
@@ -1548,7 +1499,7 @@
     } else {
       sigSec.appendChild(el('div', 'spyfox-ok-box', res.trusted
         ? '✓ Remitente en tu lista de confianza. Sin alertas activas.'
-        : '✓ No encontramos señales de suplantación, enlaces falsos ni adjuntos peligrosos.'));
+        : '✓ No encontramos señales de suplantación, cuenta comprometida, enlaces falsos ni adjuntos peligrosos.'));
     }
     body.appendChild(sigSec);
   }

@@ -616,6 +616,21 @@
   background: linear-gradient(180deg, var(--sf-accent-soft) 0%, var(--sf-surface) 100%);
 }
 
+.spyfox-ia-card.is-safe {
+  border-color: var(--sf-ok-border);
+  background: linear-gradient(180deg, var(--sf-ok-bg) 0%, var(--sf-surface) 60%);
+}
+
+.spyfox-ia-card.is-warn {
+  border-color: var(--sf-warn-border);
+  background: linear-gradient(180deg, var(--sf-warn-bg) 0%, var(--sf-surface) 60%);
+}
+
+.spyfox-ia-card.is-danger {
+  border-color: var(--sf-err-border);
+  background: linear-gradient(180deg, var(--sf-err-bg) 0%, var(--sf-surface) 60%);
+}
+
 .spyfox-ia-head {
   display: flex;
   align-items: center;
@@ -644,6 +659,24 @@
   border-radius: 999px;
   background: var(--sf-surface-2);
   color: var(--sf-text-2);
+}
+
+.spyfox-ia-chip.is-safe {
+  background: var(--sf-ok-bg);
+  color: var(--sf-ok);
+  border: 1px solid var(--sf-ok-border);
+}
+
+.spyfox-ia-chip.is-warn {
+  background: var(--sf-warn-bg);
+  color: var(--sf-warn);
+  border: 1px solid var(--sf-warn-border);
+}
+
+.spyfox-ia-chip.is-danger {
+  background: var(--sf-err-bg);
+  color: var(--sf-err);
+  border: 1px solid var(--sf-err-border);
 }
 
 .spyfox-ia-summary {

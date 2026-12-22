@@ -215,6 +215,29 @@
     'newsletter', 'boletin', 'marketing', 'ops', 'devops', 'system', 'auto', 'automated'
   ];
 
+  function clasificarCuentaInstitucional(email, org) {
+    const e = String(email || '').trim().toLowerCase();
+    const dominio = dominioDeEmail(e);
+    const usuario = e.split('@')[0] || '';
+    const oficialOrg = org ? esDominioOficial(dominio, org) : false;
+    const esDominioInstitucional = !!(
+      dominio &&
+      !PROVEEDORES_GRATUITOS.includes(dominio) &&
+      (oficialOrg || /\.(edu|ac|gob|gov)(\.[a-z]{2})?$/i.test(dominio))
+    );
+    const userNorm = normalizar(usuario).replace(/[^a-z0-9._-]/g, '');
+    const userTokens = userNorm.split(/[._-]+/).filter(Boolean);
+    const esAliasSistema = ALIAS_SISTEMA_OFICIAL.some(function (al) {
+      return userNorm === al || userTokens.includes(al) || userNorm.startsWith(al + '-') || userNorm.startsWith(al + '_');
+    });
+    return {
+      esDominioInstitucional: esDominioInstitucional,
+      esAliasSistema: esAliasSistema,
+      esCuentaRolOficial: !!(esDominioInstitucional && esAliasSistema),
+      esCuentaPersonalInstitucional: !!(esDominioInstitucional && !esAliasSistema)
+    };
+  }
+
   const REDES_SOCIALES_FOOTER = [
     'facebook.com', 'instagram.com', 'twitter.com', 'x.com', 'linkedin.com',
     'youtube.com', 'tiktok.com', 'whatsapp.com', 't.me', 'telegram.org'
@@ -859,12 +882,11 @@
     const oficialOrg = org ? esDominioOficial(dominio, org) : false;
     const trustedDbInfo = buscarEnBaseConfiable(dominio);
     const plataformaOficial = oficialOrg || !!trustedDbInfo || esPlataformaOficial(dominio);
+    const cuentaInst = clasificarCuentaInstitucional(email, org);
     const userNormGlobal = normalizar(usuario).replace(/[^a-z0-9._-]/g, '');
-    const userTokensGlobal = userNormGlobal.split(/[._-]+/).filter(Boolean);
-    const esAliasSistema = ALIAS_SISTEMA_OFICIAL.some(function (al) {
-      return userNormGlobal === al || userTokensGlobal.includes(al) || userNormGlobal.startsWith(al + '-') || userNormGlobal.startsWith(al + '_');
-    });
-    const esCuentaRolOficial = !!(oficialOrg && esAliasSistema);
+    const esAliasSistema = cuentaInst.esAliasSistema;
+    const esCuentaRolOficial = cuentaInst.esCuentaRolOficial;
+    const esCuentaPersonalInstitucional = cuentaInst.esCuentaPersonalInstitucional;
     const esNotifDesarrollo = plataformaOficial && PATRON_DEV_NOTIF.test((datos.asunto || '') + ' ' + (datos.cuerpo || '').slice(0, 250));
 
     if (estaConfiado && !estaBloqueado) {
@@ -1110,23 +1132,35 @@
       }
     }
 
-    // 9i. Cuenta institucional/corporativa comprometida (usuario personal haciéndose pasar por área oficial)
+    // 9i. Cuenta institucional/corporativa comprometida (usuario personal/estudiantil usado para engaño o haciéndose pasar por área oficial)
     if (!esNotifDesarrollo && dominio && !PROVEEDORES_GRATUITOS.includes(dominio)) {
-      const esDominioInstitucional = oficialOrg || plataformaOficial || /\.(edu|ac|gob|gov)(\.[a-z]{2})?$/i.test(dominio);
+      const esDominioInstitucional = cuentaInst.esDominioInstitucional || plataformaOficial;
       const nombreNorm = normalizar(nombre);
       const areaDetectada = NOMBRES_AREA_OFICIAL.find(function (a) {
         return nombreNorm && new RegExp('(^|[^a-z0-9])' + escaparRegex(a) + '([^a-z0-9]|$)').test(nombreNorm);
       });
+      const userNorm = userNormGlobal;
+      const comparteConNombre = palabras(nombre).some(function (p) {
+        return p.length >= 4 && userNorm.includes(p);
+      });
+      const tieneDigitosPersonales = /[a-z]+\d+|\d+[a-z]+/i.test(userNorm);
+
       if (esDominioInstitucional && areaDetectada && (hablaDeAccesoOCuenta || urgencia.length > 0 || htmlSig.isBcc)) {
-        const userNorm = userNormGlobal;
-        const comparteConNombre = palabras(nombre).some(function (p) {
-          return p.length >= 4 && userNorm.includes(p);
-        });
-        const tieneDigitosPersonales = /[a-z]+\d+|\d+[a-z]+/i.test(userNorm);
         const pareceUsuarioPersonal = !esAliasSistema && !comparteConNombre && (tieneDigitosPersonales || hablaDeAccesoOCuenta);
         if (pareceUsuarioPersonal) {
           sumar('CUENTA_COMPROMETIDA',
             'Posible cuenta institucional comprometida: se presenta como "' + nombre + '" pero el remitente es la cuenta personal "' + email + '" enviando una alerta de cuenta.',
+            'identidad');
+        }
+      } else if (esCuentaPersonalInstitucional) {
+        const tieneCeboPeligroso = !!(
+          (hablaDeAccesoOCuenta && (linksData.enlaceOculto || linksData.reporte.some(function (lr) { return lr.status === 'danger'; }))) ||
+          (sensibles.length > 0 && (linksData.enlaceOculto || premios.length > 0 || bec.length > 0)) ||
+          (premios.length > 0 && (linksData.enlaceOculto || htmlSig.isBcc))
+        );
+        if (tieneCeboPeligroso) {
+          sumar('CUENTA_COMPROMETIDA',
+            'Posible cuenta estudiantil o personal comprometida: aunque el dominio @' + dominio + ' es oficial, la cuenta "' + email + '" presenta comportamiento de phishing (cebo, enlace oculto o solicitud de datos sensibles).',
             'identidad');
         }
       }
@@ -1221,6 +1255,7 @@
       hayAlertaTecnica: hayAlertaTecnica,
       esNotifDesarrollo: esNotifDesarrollo,
       esCuentaRolOficial: esCuentaRolOficial,
+      esCuentaPersonalInstitucional: esCuentaPersonalInstitucional,
       xaiPillars: xaiPillars,
       nistCueTip: nistCueTip,
       trackers: trackers,
@@ -1369,6 +1404,7 @@
     esDominioOficial: esDominioOficial,
     esDominioParecido: esDominioParecido,
     esPlataformaOficial: esPlataformaOficial,
+    clasificarCuentaInstitucional: clasificarCuentaInstitucional,
     dominioDeEmail: dominioDeEmail,
     nivelDe: nivelDe,
     PUNTOS: PUNTOS,
