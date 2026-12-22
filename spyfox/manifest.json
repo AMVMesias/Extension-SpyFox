@@ -9,7 +9,10 @@
     "activeTab"
   ],
   "host_permissions": [
-    "https://integrate.api.nvidia.com/*"
+    "https://integrate.api.nvidia.com/*",
+    "https://dns.google/*",
+    "https://rdap.verisign.com/*",
+    "https://rdap.org/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -38,6 +41,7 @@
       ],
       "js": [
         "defaults.js",
+        "trusted-domains.js",
         "analyzer.js",
         "content.js"
       ],

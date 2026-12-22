@@ -35,6 +35,9 @@
     BEC_MULTIPLE: 50,
     BEC_INGENIERIA_SOCIAL: 35,
     AUTENTICACION_FALLIDA: 35,
+    DOMINIO_RECIEN_CREADO: 40,
+    DOMINIO_JOVEN: 20,
+    SIN_SPF_DMARC: 15,
     ENLACE_ENGANOSO: 30,
     CORREO_SOLO_IMAGEN: 30,
     ENLACE_OCULTO: 25,
@@ -99,7 +102,7 @@
 
   // Marcas y bancos frecuentemente suplantados (global + Latinoamérica / Ecuador)
   const MARCAS_CONOCIDAS = [
-    { nombre: 'Google', keywords: ['google', 'gmail', 'google drive', 'google workspace'], dominios: ['google.com', 'accounts.google.com', 'youtube.com', 'gmail.com'] },
+    { nombre: 'Google', keywords: ['google', 'gmail', 'google drive', 'google workspace'], dominios: ['google.com', 'youtube.com', 'gmail.com'] },
     { nombre: 'Microsoft', keywords: ['microsoft', 'office 365', 'outlook', 'onedrive', 'microsoft 365'], dominios: ['microsoft.com', 'office.com', 'office365.com', 'live.com', 'outlook.com', 'microsoftonline.com'] },
     { nombre: 'Apple', keywords: ['apple', 'icloud', 'apple id', 'app store'], dominios: ['apple.com', 'icloud.com'] },
     { nombre: 'PayPal', keywords: ['paypal'], dominios: ['paypal.com', 'paypal.es', 'paypal.me'] },
@@ -393,30 +396,58 @@
       .replace(/5/g, 's');
   }
 
+  // Etiquetas genéricas de subdominios que NUNCA representan una marca propia
+  const SUBDOMINIOS_GENERICOS = [
+    'account', 'accounts', 'mail', 'email', 'emails', 'login', 'signin', 'auth',
+    'portal', 'secure', 'security', 'support', 'help', 'info', 'www', 'app', 'apps',
+    'my', 'web', 'cdn', 'docs', 'billing', 'notify', 'notifications', 'updates', 'news',
+    'newsletter', 'noreply', 'no-reply', 'service', 'services', 'cloud', 'api', 'id', 'sso'
+  ];
+
   function esDominioParecido(dominio, org) {
     const d = String(dominio || '').toLowerCase();
     const oficial = normalizarOrg(org);
-    if (!d || !oficial || esDominioOficial(d, oficial)) return false;
+    if (!d || !oficial) return false;
+    const oficialRoot = dominioRaiz(oficial);
+    if (esDominioOficial(d, oficial) || esDominioOficial(d, oficialRoot)) return false;
 
-    const clave = claveDeOrg(oficial);
-    if (d.includes(oficial)) return true;
-    if (levenshtein(d, oficial) <= 1) return true;
+    const clave = oficialRoot.split('.')[0];
+    if (!clave || clave.length < 3 || SUBDOMINIOS_GENERICOS.includes(clave)) return false;
+
+    const dRoot = dominioRaiz(d);
+    const dRootLabel = dRoot.split('.')[0] || '';
+
+    // 1) Contiene el dominio raíz oficial dentro de un dominio ajeno (ej. espe.edu.ec.sitio-falso.com)
+    if (d.includes(oficialRoot)) return true;
+    // 2) El dominio raíz difiere en 1 letra del oficial raíz (ej. g00gle.com, espe.edu.co)
+    if (levenshtein(dRoot, oficialRoot) <= 1) return true;
 
     const partes = d.split(/[.\-_]+/).filter(Boolean);
-    const sufijoOficial = oficial.split('.').slice(1);
-    const comparteSufijo = sufijoOficial.some(function (p) { return p.length >= 2 && partes.includes(p); });
+    const sufijoOficial = oficialRoot.split('.').slice(1);
+    const comparteSufijoCompuesto = sufijoOficial.length >= 2 &&
+      sufijoOficial.every(function (p) { return partes.includes(p); });
 
-    for (const parte of partes) {
-      if (clave.length >= 3 && parte === clave) return true;
+    // 3) La palabra exacta de marca aparece como parte separada (ej. paypal-secure.com, espe-ec.net)
+    for (let i = 0; i < partes.length; i++) {
+      const parte = partes[i];
+      if (SUBDOMINIOS_GENERICOS.includes(parte)) continue;
+      if (clave.length >= 4 && parte === clave) return true;
       const parteLeet = desofuscarLeet(parte);
       if (clave.length >= 4 && parteLeet === clave) return true;
-      if (comparteSufijo && clave.length >= 3 && parte.length >= 3 &&
-          Math.abs(parte.length - clave.length) <= 1 &&
-          levenshtein(parte, clave) <= 1) return true;
     }
 
-    const compacto = desofuscarLeet(d.replace(/[^a-z0-9]/g, ''));
-    if (clave.length >= 3 && sufijoOficial[0] &&
+    // 4) Typosquatting en la etiqueta RAÍZ del dominio (ej. esp3.edu.ec, paypa1.com, g0ogle.com)
+    if (clave.length >= 4 && dRootLabel.length >= 3 && !SUBDOMINIOS_GENERICOS.includes(dRootLabel)) {
+      if (Math.abs(dRootLabel.length - clave.length) <= 1 &&
+          (levenshtein(dRootLabel, clave) <= 1 || levenshtein(desofuscarLeet(dRootLabel), clave) <= 1)) {
+        // Evitar falsos positivos de palabras cortas comunes en .com salvo coincidencia muy estrecha
+        if (clave.length >= 5 || comparteSufijoCompuesto || desofuscarLeet(dRootLabel) === clave) return true;
+      }
+    }
+
+    // 5) Todo pegado: "espeedu.com", "paypalcom.net"
+    const compacto = desofuscarLeet(dRoot.replace(/[^a-z0-9]/g, ''));
+    if (clave.length >= 4 && sufijoOficial[0] &&
         new RegExp('^' + escaparRegex(clave) + escaparRegex(sufijoOficial[0])).test(compacto)) {
       return true;
     }
@@ -499,9 +530,19 @@
     });
   }
 
+  function buscarEnBaseConfiable(dominio) {
+    const root = dominioRaiz(dominio);
+    if (!root || PROVEEDORES_GRATUITOS.includes(root)) return null;
+    if (global.SpyFoxTrustedDB && typeof global.SpyFoxTrustedDB.lookup === 'function') {
+      return global.SpyFoxTrustedDB.lookup(root);
+    }
+    return null;
+  }
+
   function esPlataformaOficial(dominio) {
     const d = String(dominio || '').toLowerCase();
     if (!d || PROVEEDORES_GRATUITOS.includes(d)) return false;
+    if (buscarEnBaseConfiable(d)) return true;
     if (PLATAFORMAS_OFICIALES.some(function (p) { return mismoSitio(d, p); })) return true;
     return MARCAS_CONOCIDAS.some(function (m) {
       return m.dominios.some(function (md) {
@@ -742,7 +783,8 @@
     const estaConfiado = coincideLista(email, dominio, datos.trusted);
     const estaBloqueado = coincideLista(email, dominio, datos.blocked || datos.reportados);
     const oficialOrg = org ? esDominioOficial(dominio, org) : false;
-    const plataformaOficial = oficialOrg || esPlataformaOficial(dominio);
+    const trustedDbInfo = buscarEnBaseConfiable(dominio);
+    const plataformaOficial = oficialOrg || !!trustedDbInfo || esPlataformaOficial(dominio);
     const esNotifDesarrollo = plataformaOficial && PATRON_DEV_NOTIF.test((datos.asunto || '') + ' ' + (datos.cuerpo || '').slice(0, 250));
 
     if (estaConfiado && !estaBloqueado) {
@@ -954,17 +996,16 @@
     }
 
     // 12. Datos sensibles o dinero
-    // En notificaciones técnicas/PRs (ej. "feat(auth): código OTP" desde notifications@github.com)
-    // o recibos/alertas legítimas desde dominios oficiales sin enlaces falsos, no disparar falsa alarma.
+    // En plataformas oficiales verificadas (ej. MathWorks restableciendo contraseña o GitHub PR con OTP)
+    // sin alertas técnicas de enlaces/Reply-To/adjuntos, solo alertamos si pide responder explícitamente con la clave.
     if (sensibles.length && !esNotifDesarrollo) {
       if (!plataformaOficial || hayAlertaTecnica) {
         sumar('DATOS_SENSIBLES',
           'Solicita contraseñas, datos sensibles o dinero: ' + listar(sensibles.slice(0, 4)) + '.',
           'contenido');
-      } else if (/(usuario y contraseña|contraseña|clave de acceso|cvv|pin de seguridad)/i.test(sensibles.join(' '))) {
-        // Incluso desde una cuenta oficial (p. ej. cuenta institucional comprometida), pedir contraseña explícitamente sí alerta
+      } else if (/(resp[oó]ndeme|env[ií]ame|comparte|ind[ií]came)\s+(tu\s+|su\s+)?(usuario y )?(contrase[nñ]a|clave|cvv)/i.test(textoCompleto)) {
         sumar('DATOS_SENSIBLES',
-          'Pide credenciales sensibles (' + listar(sensibles.slice(0, 3)) + '). Ninguna entidad legítima te pedirá tu contraseña por correo.',
+          'Pide enviar o responder con tu contraseña por correo. Ninguna entidad legítima te pedirá tu clave por correo.',
           'contenido');
       }
     }
@@ -1005,6 +1046,7 @@
       trusted: false,
       blocked: estaBloqueado,
       plataformaOficial: plataformaOficial,
+      trustedDbInfo: trustedDbInfo,
       hayAlertaTecnica: hayAlertaTecnica,
       esNotifDesarrollo: esNotifDesarrollo,
       xaiPillars: xaiPillars,
@@ -1046,6 +1088,57 @@
     ].sort(function (a, b) { return b[1] - a[1]; });
     const top = orden[0] && orden[0][1] > 0 ? orden[0][0] : 'psicologia';
     return NIST_TIPS[top] || '';
+  }
+
+  /**
+   * Combina el resultado con la reputación en vivo del dominio (ICANN RDAP + Google DNS SPF/DMARC + Tranco).
+   */
+  function combinarConReputacion(resultado, rep) {
+    const out = Object.assign({}, resultado, {
+      reasons: resultado.reasons.slice(),
+      domainRep: rep || null
+    });
+    if (resultado.trusted || !rep || !rep.ok) return out;
+
+    let extra = 0;
+    // Dominio recién registrado (< 30 días): señal crítica en literatura anti-phishing
+    if (typeof rep.ageDays === 'number' && rep.ageDays >= 0 && rep.ageDays < 30 && !resultado.plataformaOficial) {
+      extra += PUNTOS.DOMINIO_RECIEN_CREADO;
+      out.reasons.push({
+        regla: 'DOMINIO_RECIEN_CREADO',
+        puntos: PUNTOS.DOMINIO_RECIEN_CREADO,
+        texto: 'El dominio "' + rep.rootDomain + '" fue registrado hace apenas ' + rep.ageDays + ' día(s) (típico de campañas de phishing descartables).',
+        categoria: 'identidad'
+      });
+    } else if (typeof rep.ageDays === 'number' && rep.ageDays >= 30 && rep.ageDays < 90 && !resultado.plataformaOficial && resultado.score > 0) {
+      extra += PUNTOS.DOMINIO_JOVEN;
+      out.reasons.push({
+        regla: 'DOMINIO_JOVEN',
+        puntos: PUNTOS.DOMINIO_JOVEN,
+        texto: 'El dominio "' + rep.rootDomain + '" es muy reciente (' + rep.ageDays + ' días de antigüedad).',
+        categoria: 'identidad'
+      });
+    }
+
+    // Sin SPF ni DMARC en un dominio desconocido que ya presenta otras señales sospechosas
+    if (rep.dnsChecked && !rep.hasSpf && !rep.hasDmarc && !resultado.plataformaOficial && resultado.score > 0) {
+      extra += PUNTOS.SIN_SPF_DMARC;
+      out.reasons.push({
+        regla: 'SIN_SPF_DMARC',
+        puntos: PUNTOS.SIN_SPF_DMARC,
+        texto: 'El dominio "' + rep.rootDomain + '" carece de registros DNS de seguridad SPF y DMARC.',
+        categoria: 'identidad'
+      });
+    }
+
+    if (extra > 0) {
+      out.scoreBruto = resultado.scoreBruto + extra;
+      out.score = Math.min(out.scoreBruto, PUNTAJE_MAXIMO);
+      out.level = nivelDe(out.score, resultado.sensitivity);
+      out.xaiPillars = calcularPilaresXAI(out.reasons);
+      out.nistCueTip = sugerirTipNIST(out.xaiPillars, out.level);
+    }
+    return out;
   }
 
   /**
@@ -1096,10 +1189,12 @@
 
   const api = {
     analyzeEmail: analyzeEmail,
+    combinarConReputacion: combinarConReputacion,
     combinarConIA: combinarConIA,
     normalizar: normalizar,
     shannonEntropy: shannonEntropy,
     dominioRaiz: dominioRaiz,
+    buscarEnBaseConfiable: buscarEnBaseConfiable,
     levenshtein: levenshtein,
     urlReal: urlReal,
     esDominioOficial: esDominioOficial,

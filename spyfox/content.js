@@ -786,7 +786,23 @@
   }
 
   function combinedResult(entrada) {
-    return ANALYZER.combinarConIA(entrada.reglas, entrada.ia);
+    const withRep = entrada.domainRep
+      ? ANALYZER.combinarConReputacion(entrada.reglas, entrada.domainRep)
+      : entrada.reglas;
+    return ANALYZER.combinarConIA(withRep, entrada.ia);
+  }
+
+  function requestDomainRep(entrada) {
+    if (!extAlive() || entrada.domainRepChecked) return;
+    const dom = ANALYZER.dominioDeEmail(entrada.datos.email);
+    if (!dom || DEFAULTS.isFreeProvider(dom)) return;
+    entrada.domainRepChecked = true;
+    sendBG({ tipo: 'consultar-dominio', dominio: dom }).then(function (rep) {
+      if (rep && rep.ok) {
+        entrada.domainRep = rep;
+        redrawEntry(entrada);
+      }
+    });
   }
 
   function reanalyzeEntry(entrada, aviso) {
@@ -1101,14 +1117,32 @@
       card.appendChild(el('div', 'spyfox-sender-meta', 'Nombre visible: ' + entrada.datos.nombre));
     }
 
-    // Relación histórica con el remitente + Rastreadores (literatura BEC / Privacidad)
+    // Relación histórica + Reputación en vivo del dominio (Tranco + ICANN RDAP + Google DNS)
     const relRow = el('div', 'spyfox-rel-row');
+    const rep = res.domainRep;
+    const tdb = res.trustedDbInfo;
+    if (tdb && tdb.rank > 0) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '★ Top #' + tdb.rank.toLocaleString('es-EC')));
+    } else if (res.plataformaOficial) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Dominio verificado'));
+    }
+    if (rep && rep.ok) {
+      if (typeof rep.ageDays === 'number' && rep.ageDays < 30) {
+        relRow.appendChild(el('span', 'spyfox-rel-pill is-new', '⚠ Dominio nuevo (' + rep.ageDays + ' días)'));
+      } else if (rep.registeredYear && rep.ageYears >= 1) {
+        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '🏛 ' + rep.ageYears + ' años (' + rep.registeredYear + ')'));
+      }
+      if (rep.hasDmarc) {
+        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '✓ DMARC' + (rep.dmarcPolicy ? ': ' + rep.dmarcPolicy : '')));
+      }
+      if (rep.hasSpf) {
+        relRow.appendChild(el('span', 'spyfox-rel-pill is-known', '✓ SPF'));
+      }
+    }
     if (res.firstTimeSender) {
       relRow.appendChild(el('span', 'spyfox-rel-pill is-new', 'Primer contacto externo'));
     } else if (res.senderSeenCount >= 2) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Remitente habitual (' + res.senderSeenCount + ')'));
-    } else if (res.plataformaOficial) {
-      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Plataforma oficial'));
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Habitual (' + res.senderSeenCount + ')'));
     }
     if (res.trackers && res.trackers.length) {
       relRow.appendChild(el('span', 'spyfox-rel-pill is-track', '👁 ' + res.trackers.length + (res.trackers.length === 1 ? ' rastreador' : ' rastreadores')));
@@ -2833,6 +2867,7 @@
     bodyEl.dataset.spyfoxDone = '1';
     bodyEl.dataset.spyfoxClave = datos.clave;
     placeChip(bodyEl, entrada);
+    requestDomainRep(entrada);
     requestAI(entrada, false);
     evaluateAutoAlert(entrada);
   }

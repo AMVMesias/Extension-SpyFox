@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function') {
-  importScripts('defaults.js', 'analyzer.js');
+  importScripts('defaults.js', 'trusted-domains.js', 'analyzer.js');
   try { importScripts('local-secrets.js'); } catch (_) { /* Opcional en clon limpio */ }
 }
 
@@ -31,6 +31,130 @@ const FALLBACK_CHAIN = [
 
 // Caché en memoria del service worker: cacheKey -> resultado IA
 const aiCache = new Map();
+// Caché en memoria de reputación de dominios (RDAP + Google DNS + Tranco): rootDomain -> { ts, data }
+const domainRepMemCache = new Map();
+const DOMAIN_REP_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 días
+
+// ===== Consulta en vivo de Reputación de Dominios (RDAP + Google DoH + Tranco) =====
+
+async function fetchJsonQuick(url, timeoutMs) {
+  const ctl = new AbortController();
+  const t = setTimeout(function () { ctl.abort(); }, timeoutMs || 4500);
+  try {
+    const r = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' }, signal: ctl.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function queryGoogleDnsTxt(name) {
+  const json = await fetchJsonQuick('https://dns.google/resolve?name=' + encodeURIComponent(name) + '&type=TXT', 3500);
+  if (!json || !Array.isArray(json.Answer)) return [];
+  return json.Answer.map(function (a) { return String(a.data || '').replace(/^"|"$/g, ''); });
+}
+
+async function queryRdapCreationDate(rootDomain) {
+  const tld = rootDomain.split('.').pop();
+  const url = tld === 'com'
+    ? 'https://rdap.verisign.com/com/v1/domain/' + encodeURIComponent(rootDomain)
+    : tld === 'net'
+      ? 'https://rdap.verisign.com/net/v1/domain/' + encodeURIComponent(rootDomain)
+      : 'https://rdap.org/domain/' + encodeURIComponent(rootDomain);
+  const json = await fetchJsonQuick(url, 4500);
+  if (!json || !Array.isArray(json.events)) return null;
+  const reg = json.events.find(function (ev) { return ev && ev.eventAction === 'registration' && ev.eventDate; });
+  return reg ? reg.eventDate : null;
+}
+
+async function consultarReputacionDominio(dominio) {
+  const root = ANALYZER.dominioRaiz(dominio);
+  if (!root || DEFAULTS.isFreeProvider(root)) {
+    return { ok: false, rootDomain: root, skipped: true };
+  }
+
+  const cachedMem = domainRepMemCache.get(root);
+  if (cachedMem && (Date.now() - cachedMem.ts) < DOMAIN_REP_TTL_MS) {
+    return cachedMem.data;
+  }
+
+  // Verificar caché persistente (7 días)
+  const stored = await new Promise(function (resolve) {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return resolve(null);
+    chrome.storage.local.get('spyfoxDomainRepCache', function (r) {
+      const map = (r && r.spyfoxDomainRepCache) || {};
+      const hit = map[root];
+      if (hit && (Date.now() - hit.ts) < DOMAIN_REP_TTL_MS) resolve(hit.data);
+      else resolve(null);
+    });
+  });
+  if (stored) {
+    domainRepMemCache.set(root, { ts: Date.now(), data: stored });
+    return stored;
+  }
+
+  const tranco = ANALYZER.buscarEnBaseConfiable ? ANALYZER.buscarEnBaseConfiable(root) : null;
+
+  // Consultas en paralelo: Google DoH (SPF + DMARC) + ICANN RDAP (edad del dominio)
+  const results = await Promise.all([
+    queryGoogleDnsTxt(root),
+    queryGoogleDnsTxt('_dmarc.' + root),
+    queryRdapCreationDate(root)
+  ]);
+
+  const spfTxts = results[0] || [];
+  const dmarcTxts = results[1] || [];
+  const regDateIso = results[2];
+
+  const hasSpf = spfTxts.some(function (t) { return /v=spf1/i.test(t); });
+  const dmarcRec = dmarcTxts.find(function (t) { return /v=DMARC1/i.test(t); }) || '';
+  const hasDmarc = !!dmarcRec;
+  let dmarcPolicy = '';
+  const pm = dmarcRec.match(/\bp\s*=\s*(reject|quarantine|none)/i);
+  if (pm) dmarcPolicy = pm[1].toLowerCase();
+
+  let ageDays = null;
+  let registeredYear = null;
+  if (regDateIso) {
+    const ms = Date.parse(regDateIso);
+    if (!isNaN(ms)) {
+      ageDays = Math.max(0, Math.floor((Date.now() - ms) / 86400000));
+      registeredYear = new Date(ms).getUTCFullYear();
+    }
+  }
+
+  const data = {
+    ok: true,
+    rootDomain: root,
+    trancoRank: tranco ? tranco.rank : 0,
+    trancoSource: tranco ? tranco.source : '',
+    dnsChecked: spfTxts.length > 0 || dmarcTxts.length > 0 || hasSpf || hasDmarc,
+    hasSpf: hasSpf,
+    hasDmarc: hasDmarc,
+    dmarcPolicy: dmarcPolicy,
+    ageDays: ageDays,
+    ageYears: ageDays !== null ? Math.floor(ageDays / 365) : null,
+    registeredYear: registeredYear
+  };
+
+  domainRepMemCache.set(root, { ts: Date.now(), data: data });
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get('spyfoxDomainRepCache', function (r) {
+      const map = (r && r.spyfoxDomainRepCache) || {};
+      map[root] = { ts: Date.now(), data: data };
+      const keys = Object.keys(map);
+      if (keys.length > 250) {
+        keys.sort(function (a, b) { return (map[a].ts || 0) - (map[b].ts || 0); });
+        keys.slice(0, keys.length - 250).forEach(function (k) { delete map[k]; });
+      }
+      chrome.storage.local.set({ spyfoxDomainRepCache: map });
+    });
+  }
+  return data;
+}
 
 // ===== Ajustes y API Key ====================================================
 
@@ -115,7 +239,7 @@ function limpiarTags(t) {
   return String(t || '').replace(/<\/?correo/gi, '< correo');
 }
 
-function construirContextoCorreo(datos, reglas) {
+function construirContextoCorreo(datos, reglas, domainRep) {
   let cuerpo = limpiarTags(datos.cuerpo);
   if (cuerpo.length > MAX_BODY_CHARS) {
     cuerpo = cuerpo.slice(0, MAX_BODY_CHARS) + '\n[... cuerpo recortado ...]';
@@ -155,11 +279,22 @@ function construirContextoCorreo(datos, reglas) {
   if (hs.authFailed) forense.push('FALLO DE AUTENTICACIÓN SPF/DKIM O CIFRADO TLS');
   if (datos.firstTimeSender) forense.push('PRIMER CONTACTO EXTERNO (remitente nunca visto antes)');
 
+  const repLine = [];
+  if (domainRep && domainRep.ok) {
+    if (domainRep.trancoRank > 0) repLine.push('Tranco Top #' + domainRep.trancoRank + ' mundial');
+    else if (domainRep.trancoSource) repLine.push(domainRep.trancoSource);
+    if (domainRep.registeredYear) repLine.push('Registrado en ' + domainRep.registeredYear + ' (' + domainRep.ageYears + ' años)');
+    else if (typeof domainRep.ageDays === 'number') repLine.push('Antigüedad: ' + domainRep.ageDays + ' días');
+    if (domainRep.hasDmarc) repLine.push('DMARC: ' + (domainRep.dmarcPolicy || 'activo'));
+    if (domainRep.hasSpf) repLine.push('SPF: OK');
+  }
+
   return [
     '=== DATOS VERIFICADOS POR SPYFOX ===',
     '- Dominio del remitente: ' + (dominio || '(desconocido)') +
       (org ? (ANALYZER.esDominioOficial(dominio, org) ? ' [OFICIAL de ' + org + ']' : ' [EXTERNO a ' + org + ']') : '') +
       (esPlat ? ' [PLATAFORMA/SERVICIO OFICIAL RECONOCIDO]' : ''),
+    repLine.length ? '- Reputación en vivo del dominio (ICANN RDAP + Google DNS + Tranco): ' + repLine.join(' · ') : '- Reputación en vivo del dominio: correo personal o sin dato externo',
     datos.replyTo ? '- Reply-To detectado: ' + limpiarTags(datos.replyTo) : '- Reply-To: igual al remitente o no presente',
     forense.length ? '- Señales forenses HTML/DOM: ' + forense.join(' | ') : '- Señales forenses HTML/DOM: sin anomalías',
     '- Puntaje heurístico previo: ' + (reglas ? reglas.score + '/100 (' + reglas.level + ')' : 'N/A'),
@@ -328,9 +463,11 @@ async function analizarCorreoIA(datos, reglas, forzar) {
   }
 
   try {
+    const dom = ANALYZER.dominioDeEmail(datos.email);
+    const domainRep = dom ? await consultarReputacionDominio(dom) : null;
     const messages = [
       { role: 'system', content: SYSTEM_ANALISIS },
-      { role: 'user', content: construirContextoCorreo(datos, reglas) }
+      { role: 'user', content: construirContextoCorreo(datos, reglas, domainRep) }
     ];
     const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
       temperature: 0.1,
@@ -602,6 +739,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (sender && sender.id !== chrome.runtime.id) return false;
     if (!msg || typeof msg.tipo !== 'string') return false;
+
+    if (msg.tipo === 'consultar-dominio') {
+      consultarReputacionDominio(msg.dominio || '')
+        .then(sendResponse)
+        .catch(function () { sendResponse({ ok: false }); });
+      return true;
+    }
 
     if (msg.tipo === 'analizar-ia') {
       analizarCorreoIA(msg.datos || {}, msg.reglas || null, !!msg.forzar)
