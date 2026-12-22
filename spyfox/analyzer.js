@@ -79,7 +79,19 @@
     'coursera.org', 'udemy.com', 'edx.org', 'duolingo.com', 'canva.com',
     'stripe.com', 'linkedin.com', 'spotify.com', 'steampowered.com', 'epicgames.com',
     'twitch.tv', 'redditmail.com', 'reddit.com', 'x.com', 'twitter.com',
-    'uber.com', 'airbnb.com', 'booking.com', 'pedidosya.com', 'rappi.com'
+    'uber.com', 'airbnb.com', 'booking.com', 'pedidosya.com', 'rappi.com',
+    'postman.com', 'substack.com', 'medium.com', 'dev.to', 'jetbrains.com',
+    'mongodb.com', 'sentry.io', 'datadoghq.com', 'twilio.com', 'auth0.com',
+    'cursor.com', 'replit.com', 'hashicorp.com', 'hubspot.com', 'brevo.com',
+    'mailchimp.com', 'beehiiv.com', 'convertkit.com', 'kit.com'
+  ];
+
+  // Dominios comunes de tracking/enlaces de newsletters (ESP legítimos)
+  const ESP_TRACKERS = [
+    'inflection.io', 'sendgrid.net', 'mailchimp.com', 'list-manage.com',
+    'hubspotlinks.com', 'hs-email.com', 'mandrillapp.com', 'customeriomail.com',
+    'klclick.com', 'iterable.com', 'mailgun.org', 'postmarkapp.com',
+    'awstrack.me', 'brevo.com', 'sendinblue.com', 'substack.com', 'beehiiv.com'
   ];
 
   // Patrones de notificaciones técnicas / desarrollo (PRs, commits, CI/CD, issues)
@@ -150,8 +162,11 @@
     'necesito un favor urgente', 'are you available right now', 'wire transfer today'
   ];
 
-  // Caracteres Unicode invisibles usados para evadir filtros de texto (HTML/Unicode obfuscation)
+  // Caracteres Unicode invisibles usados para evadir filtros de texto
   const ZERO_WIDTH_RX = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g;
+  // Solo cuenta como ofuscación maliciosa cuando divide letras dentro de palabras (ej. c\u200bontraseña),
+  // ignorando el relleno estándar &zwnj;&nbsp; que usan los boletines/newsletters en el preheader.
+  const ZERO_WIDTH_IN_WORD_RX = /[a-záéíóúñ0-9][\u200B\u200D\u202A-\u202E\u2060\uFEFF\u00AD]+[a-záéíóúñ0-9]/gi;
 
   // Mapeo educativo basado en taxonomía NIST Phish Scale (TN 2276)
   const NIST_TIPS = {
@@ -190,8 +205,8 @@
 
   // ===== Utilidades de texto ==============================================
 
-  function contarZeroWidth(texto) {
-    const m = String(texto || '').match(ZERO_WIDTH_RX);
+  function contarZeroWidthEnPalabras(texto) {
+    const m = String(texto || '').match(ZERO_WIDTH_IN_WORD_RX);
     return m ? m.length : 0;
   }
 
@@ -270,7 +285,12 @@
     return null;
   }
 
-  function detectarRedireccionAbierta(href, host) {
+  function esEspTracker(host) {
+    const h = String(host || '').toLowerCase();
+    return ESP_TRACKERS.some(function (e) { return mismoSitio(h, e); });
+  }
+
+  function detectarRedireccionAbierta(href, host, senderDomain) {
     try {
       const u = new URL(href);
       const params = ['redirect', 'redirect_uri', 'redirect_url', 'url', 'next', 'goto', 'target', 'dest', 'destination', 'continue', 'return', 'r'];
@@ -278,9 +298,17 @@
         const val = u.searchParams.get(params[i]);
         if (!val || !/^https?:\/\//i.test(val)) continue;
         const inner = parsearUrl(val);
-        if (inner && !mismoSitio(inner.host, host) && !esPlataformaOficial(inner.host)) {
-          return { origen: host, destino: inner.host };
+        if (!inner) continue;
+        // Si apunta al mismo sitio, al dominio del propio remitente o a una plataforma oficial, NO es redirección maliciosa
+        if (mismoSitio(inner.host, host)) continue;
+        if (senderDomain && mismoSitio(inner.host, senderDomain)) continue;
+        if (esPlataformaOficial(inner.host)) continue;
+        // Los ESP de newsletters envuelven enlaces de artículos/blogs legítimos; solo alertar si el destino luce sospechoso
+        if (esEspTracker(host)) {
+          const destinoSospechoso = TLDS_RIESGO.includes(tldDe(inner.host)) || esIP(inner.host) || esDominioDGA(inner.host);
+          if (!destinoSospechoso) continue;
         }
+        return { origen: host, destino: inner.host };
       }
     } catch (_) {}
     return null;
@@ -546,7 +574,7 @@
     return { reporte: reporte, critico: critico, sospechoso: sospechoso };
   }
 
-  function analizarEnlaces(enlacesBrutos, org) {
+  function analizarEnlaces(enlacesBrutos, org, senderDomain) {
     const reporte = [];
     const vistos = new Set();
     let enlaceImitador = null;
@@ -646,7 +674,7 @@
         if (!enlaceDGA) enlaceDGA = dominioRaiz(info.host);
       }
 
-      const redir = detectarRedireccionAbierta(info.href, info.host);
+      const redir = detectarRedireccionAbierta(info.href, info.host, senderDomain);
       if (redir) {
         status = 'danger';
         flags.push('Redirección abierta: entra por ' + redir.origen + ' y redirige a ' + redir.destino);
@@ -698,13 +726,13 @@
     const textoCompleto = (datos.asunto || '') + '\n' + (datos.cuerpo || '');
     const scanAttachments = datos.scanAttachments !== false;
 
-    const linksData = analizarEnlaces(datos.enlaces || [], org);
+    const linksData = analizarEnlaces(datos.enlaces || [], org, dominio);
     const urgencia = buscarFrases(textoCompleto, FRASES_URGENCIA);
     const sensibles = buscarFrases(textoCompleto, FRASES_SENSIBLES);
     const premios = buscarFrases(textoCompleto, FRASES_PREMIO_EXTORSION);
     const bec = buscarFrases(textoCompleto, FRASES_BEC);
     const htmlSig = datos.htmlSignals || {};
-    const zwTotal = contarZeroWidth(textoCompleto) + (Number(htmlSig.zeroWidthCount) || 0);
+    const zwEnPalabras = contarZeroWidthEnPalabras(textoCompleto);
     const trackers = Array.isArray(htmlSig.trackers) ? htmlSig.trackers : [];
     const senderHist = datos.senderHistory || null;
     const adjData = scanAttachments
@@ -884,12 +912,13 @@
         'enlaces');
     }
 
-    // 9f. Ofuscación HTML / Unicode (caracteres zero-width invisibles o texto oculto para evadir filtros)
-    if (zwTotal >= 3 || (Number(htmlSig.hiddenTextBlocks) || 0) >= 2) {
+    // 9f. Ofuscación HTML / Unicode (caracteres zero-width dentro de palabras o texto oculto abusivo)
+    // Ignora los preheaders estándar de boletines/newsletters legítimos (1-3 bloques ocultos en HTML de marketing)
+    if (zwEnPalabras >= 1 || (!plataformaOficial && (Number(htmlSig.hiddenTextBlocks) || 0) >= 5)) {
       sumar('OFUSCACION_HTML',
-        zwTotal >= 3
-          ? 'Se detectaron ' + zwTotal + ' caracteres Unicode invisibles insertados para evadir filtros antispam.'
-          : 'El correo contiene bloques de texto oculto en el HTML (font-size:0 / texto invisible) típicos de evasión.',
+        zwEnPalabras >= 1
+          ? 'Se detectaron caracteres Unicode invisibles incrustados dentro de palabras para evadir filtros antispam.'
+          : 'El correo contiene múltiples bloques de texto oculto en el HTML típicos de evasión antispam.',
         'enlaces');
     }
 

@@ -334,21 +334,23 @@
       }
     });
 
-    // 3. Bloques de texto oculto para evadir filtros (font-size:0, opacity:0, visibility:hidden)
+    // 3. Bloques de texto oculto para evadir filtros (ignorando preheaders estándar de newsletters)
     const spans = Array.from(bodyEl.querySelectorAll('span, p, div, font')).slice(0, 120);
     for (let i = 0; i < spans.length; i++) {
       const n = spans[i];
       if (n.closest('.gmail_quote, .gmail_attr, .ajR, blockquote')) continue;
+      // Los boletines suelen poner un preheader oculto al inicio del correo (max-height:0 / class preheader)
+      if (/preheader|preview/i.test(n.className || '')) continue;
       const ownText = Array.from(n.childNodes)
         .filter(function (c) { return c.nodeType === 3; })
         .map(function (c) { return c.nodeValue || ''; }).join('').trim();
-      if (ownText.length < 12) continue;
+      if (ownText.length < 24) continue;
       const st = getComputedStyle(n);
       const fs = parseFloat(st.fontSize) || 12;
       if (fs <= 1 || st.visibility === 'hidden' || parseFloat(st.opacity) === 0 ||
           (st.color && st.backgroundColor && st.color === st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)')) {
         out.hiddenTextBlocks++;
-        if (out.hiddenTextBlocks >= 3) break;
+        if (out.hiddenTextBlocks >= 6) break;
       }
     }
 
@@ -1936,15 +1938,17 @@
     const rows = extractInboxRows();
     const items = rows.map(function (rowData) {
       let entry = inboxCache.get(rowData.id);
-      if (!entry) {
+      const cachedDeep = deepBySig.get(rowSig(rowData.email, rowData.asunto));
+      if (cachedDeep) {
+        const mergedFinal = ANALYZER.combinarConIA(cachedDeep.reglas, cachedDeep.ia);
+        entry = { rowData: rowData, reglas: cachedDeep.reglas, ia: cachedDeep.ia, final: mergedFinal, deepScanned: true, isDeep: true };
+        inboxCache.set(rowData.id, entry);
+      } else if (!entry) {
         const reglas = runHeuristics(rowData);
         entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: false, isDeep: false };
         inboxCache.set(rowData.id, entry);
       } else {
         entry.rowData = rowData;
-      }
-      if (highRiskEmails.has(rowData.email) && entry.final.level !== 'rojo') {
-        entry.final = Object.assign({}, entry.final, { level: 'rojo', score: Math.max(entry.final.score, 75) });
       }
       return entry;
     });
@@ -2109,7 +2113,7 @@
     const senderEl = rowData.senderEl;
     const res = entry ? entry.final : null;
     const blocked = isEmailBlocked(rowData.email) || (res && res.blocked);
-    const level = blocked ? 'bloqueado' : (res ? res.level : (highRiskEmails.has(rowData.email) ? 'rojo' : ''));
+    const level = blocked ? 'bloqueado' : (res ? res.level : '');
     const score = res ? res.score : 0;
 
     row.classList.toggle('spyfox-row-dimmed', blocked || level === 'rojo');
@@ -2175,7 +2179,7 @@
     let threats = 0;
     rows.forEach(function (r) {
       const e = inboxCache.get(r.id);
-      if (isEmailBlocked(r.email) || (e && e.final.level === 'rojo') || highRiskEmails.has(r.email)) threats++;
+      if (isEmailBlocked(r.email) || (e && e.final.level === 'rojo')) threats++;
     });
 
     const logo = document.createElement('img');
@@ -2520,9 +2524,10 @@
           );
 
           pageRows.forEach(function (rowData) {
+            const dedupKey = 'p' + page + ':' + rowData.id;
+            if (seenRowKeys.has(dedupKey)) return;
+            seenRowKeys.add(dedupKey);
             const sig = rowSig(rowData.email, rowData.asunto);
-            if (seenRowKeys.has(sig)) return;
-            seenRowKeys.add(sig);
             const cachedDeep = deepBySig.get(sig);
             const dataToUse = cachedDeep ? Object.assign({}, rowData, {
               cuerpo: cachedDeep.datos.cuerpo,
@@ -2841,9 +2846,6 @@
     trustedList = Array.isArray(r[KEYS.trusted]) ? r[KEYS.trusted] : [];
     knownSenders = (r[KEYS.knownSenders] && typeof r[KEYS.knownSenders] === 'object') ? r[KEYS.knownSenders] : {};
     (Array.isArray(r[KEYS.alertSeen]) ? r[KEYS.alertSeen] : []).forEach(function (c) { alertSeen.add(String(c)); });
-    (Array.isArray(r[KEYS.history]) ? r[KEYS.history] : []).forEach(function (h) {
-      if (h && h.nivel === 'rojo' && h.email) highRiskEmails.add(h.email);
-    });
 
     try {
       chrome.storage.onChanged.addListener(function (changes, area) {
