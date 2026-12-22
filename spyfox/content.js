@@ -1199,11 +1199,6 @@
     // 2. IA NVIDIA NIM
     body.appendChild(buildIACard(entrada));
 
-    // 2b. Micro-guía educativa NIST Phish Scale (TN 2276)
-    if (res.nistCueTip) {
-      body.appendChild(el('div', 'spyfox-nist-tip', '💡 ' + res.nistCueTip));
-    }
-
     // 3. Señales heurísticas
     const sigSec = el('div');
     sigSec.appendChild(el('div', 'spyfox-sec-title', 'Señales detectadas (' + res.reasons.length + ')'));
