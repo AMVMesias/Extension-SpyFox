@@ -474,6 +474,22 @@
     saveSettings({ theme: next });
   });
 
+  function toggleManual(open) {
+    const modal = $('manual-modal');
+    if (modal) modal.hidden = !open;
+  }
+  if ($('btn-help-manual')) $('btn-help-manual').addEventListener('click', function () { toggleManual(true); });
+  if ($('btn-close-manual')) $('btn-close-manual').addEventListener('click', function () { toggleManual(false); });
+  if ($('btn-ok-manual')) $('btn-ok-manual').addEventListener('click', function () { toggleManual(false); });
+  if ($('manual-modal')) {
+    $('manual-modal').addEventListener('click', function (ev) {
+      if (ev.target === $('manual-modal')) toggleManual(false);
+    });
+  }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.code === 'Escape') toggleManual(false);
+  });
+
   document.querySelectorAll('#seg-theme button').forEach(function (btn) {
     btn.addEventListener('click', function () {
       saveSettings({ theme: btn.dataset.themeVal });

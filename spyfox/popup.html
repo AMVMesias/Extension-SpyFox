@@ -24,6 +24,7 @@
           <i class="dot"></i>
           <span id="hdr-ai-txt">IA…</span>
         </span>
+        <button type="button" class="icon-btn" id="btn-help-manual" title="Guía rápida y manual de uso" aria-label="Abrir guía rápida">?</button>
         <button type="button" class="icon-btn" id="btn-theme-quick" title="Cambiar tema (Auto / Claro / Oscuro)" aria-label="Cambiar tema">◐</button>
       </div>
     </div>
@@ -273,6 +274,47 @@
   <footer class="foot">
     <span>SpyFox 2.0 · Heurísticas locales + NVIDIA NIM</span>
   </footer>
+
+  <!-- Manual / Guía rápida integrada -->
+  <div class="manual-backdrop" id="manual-modal" hidden role="dialog" aria-modal="true" aria-labelledby="manual-title">
+    <div class="manual-sheet">
+      <div class="manual-head">
+        <strong id="manual-title">Guía rápida de SpyFox 2.0</strong>
+        <button type="button" class="btn btn-xs" id="btn-close-manual" aria-label="Cerrar guía">×</button>
+      </div>
+      <div class="manual-body">
+        <div class="manual-item">
+          <div class="manual-item-title">1. Semáforo sin abrir el correo</div>
+          <p>SpyFox analiza cuerpo, enlaces, BCC y reputación en segundo plano sin marcar tus correos como leídos:</p>
+          <div class="manual-pills">
+            <span class="risk-pill risk-verde">✓ Seguro</span>
+            <span class="risk-pill risk-amarillo">Precaución</span>
+            <span class="risk-pill risk-rojo">Phishing</span>
+          </div>
+          <p>Haz clic en cualquier etiqueta en la bandeja para ver el panel completo y eliminar sin abrir el mensaje.</p>
+        </div>
+        <div class="manual-item">
+          <div class="manual-item-title">2. Panel de 3 pestañas y acciones reales</div>
+          <p><strong>Resumen:</strong> identidad verificada (SPF/DMARC/RDAP), desglose de riesgo y veredicto de NVIDIA IA.<br>
+          <strong>Enlaces:</strong> muestra a dónde lleva cada enlace real y si hay adjuntos peligrosos sin hacer clic.<br>
+          <strong>Bot IA:</strong> pregúntale dudas sobre ese correo concreto (se limpia automáticamente al cambiar de correo).</p>
+          <p>Usa <strong>Eliminar</strong>, <strong>Spam</strong>, <strong>Bloquear</strong> o <strong>Confiar</strong> directamente desde el panel.</p>
+        </div>
+        <div class="manual-item">
+          <div class="manual-item-title">3. Actividad ordenada por riesgo</div>
+          <p>Las amenazas aparecen siempre primero (<strong>↑ Peligro</strong>) para que revises lo crítico antes que los correos seguros.</p>
+        </div>
+        <div class="manual-item">
+          <div class="manual-item-title">4. Listas (Negra vs. Blanca)</div>
+          <p><strong>Bloqueados (Lista negra):</strong> marca en rojo y atenúa siempre a ese remitente o dominio.<br>
+          <strong>Confiables (Lista blanca):</strong> evita falsas alarmas en contactos conocidos.</p>
+        </div>
+      </div>
+      <div class="manual-foot">
+        <button type="button" class="btn btn-primary full" id="btn-ok-manual">Entendido</button>
+      </div>
+    </div>
+  </div>
 
   <script src="defaults.js"></script>
   <script src="trusted-domains.js"></script>
