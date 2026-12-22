@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Política de Privacidad — SpyFox 2.0</title>
+  <link rel="icon" type="image/png" href="assets/icon128.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body style="background:#f8fafc;">
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a href="index.html" class="brand">
+        <img src="assets/icon128.png" alt="SpyFox">
+        <span>SpyFox</span>
+        <span class="ver">v2.0</span>
+      </a>
+      <a href="index.html" class="btn btn-sm">← Volver al inicio</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <article class="doc-page">
+      <h1>Política de Privacidad de SpyFox</h1>
+      <p><strong>Última actualización:</strong> 22 de diciembre de 2026</p>
+      <p>SpyFox es una extensión de navegador diseñada para proteger a usuarios de Gmail y Outlook Web contra correos de phishing, suplantación de identidad y enlaces maliciosos.</p>
+
+      <h2>1. Datos que procesa la extensión</h2>
+      <ul>
+        <li><strong>Correo analizado en tiempo real:</strong> remitente visible, dirección real, <code>Reply-To</code>, encabezados <code>BCC</code>, asunto, texto del cuerpo, enlaces y nombres de adjuntos.</li>
+        <li><strong>Reputación de dominio:</strong> únicamente el dominio del remitente se consulta en Google DNS (<code>dns.google</code>) y servicios públicos ICANN RDAP (<code>rdap.verisign.com</code>, <code>rdap.org</code>) para verificar antigüedad, SPF y DMARC.</li>
+        <li><strong>Datos locales:</strong> tema visual, sensibilidad, historial reciente, lista negra (<em>Bloqueados</em>) y lista blanca (<em>Confiables</em>) se guardan únicamente en <code>chrome.storage.local</code> en tu navegador.</li>
+      </ul>
+
+      <h2>2. Uso del servidor proxy de inteligencia artificial</h2>
+      <p>Para detectar engaños semánticos y habilitar SpyFox Bot sin exponer claves privadas en el navegador, la extensión envía el contenido necesario del correo (sin contraseñas ni cookies de sesión) a nuestro proxy seguro en Supabase (<code>ikbbclvypewrsqidewse.supabase.co</code>), que reenvía la consulta por HTTPS a NVIDIA NIM y devuelve el veredicto estructurado.</p>
+      <ul>
+        <li>No almacenamos el contenido de tus correos en bases de datos.</li>
+        <li>Puedes desactivar la IA en la nube en cualquier momento desde <strong>Ajustes</strong>.</li>
+        <li>Opcionalmente puedes usar tu propia clave API de NVIDIA NIM directamente desde tu navegador.</li>
+      </ul>
+
+      <h2>3. Qué NO hacemos</h2>
+      <ul>
+        <li>No vendemos ni compartimos datos personales con terceros para publicidad o perfilado.</li>
+        <li>No recopilamos contraseñas, cookies de Gmail/Outlook ni información financiera.</li>
+        <li>No rastreamos tu navegación fuera de Gmail y Outlook Web.</li>
+      </ul>
+
+      <h2>4. Contacto</h2>
+      <p>Para dudas o solicitudes sobre esta política, abre un issue en <a href="https://github.com/AMVMesias/Extension-SpyFox" target="_blank" rel="noopener noreferrer">github.com/AMVMesias/Extension-SpyFox</a>.</p>
+    </article>
+  </main>
+</body>
+</html>

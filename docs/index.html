@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpyFox 2.0 — Escudo Anti-Phishing con IA para tu correo</title>
+  <meta name="description" content="Detecta phishing, enlaces falsos y suplantación en Gmail y Outlook Web antes de abrir el correo, con heurísticas avanzadas e IA en la nube.">
+  <link rel="icon" type="image/png" href="assets/icon128.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Navegación -->
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a href="#" class="brand">
+        <img src="assets/icon128.png" alt="SpyFox">
+        <span>SpyFox</span>
+        <span class="ver">v2.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Principal">
+        <a href="#funciones">Funciones</a>
+        <a href="#instalar">Cómo instalar</a>
+        <a href="privacy.html">Privacidad</a>
+        <button type="button" class="btn btn-primary btn-sm js-install-btn">Instalar extensión</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow">🦊 Escudo inteligente para Gmail y Outlook Web</div>
+        <h1>Sabe si un correo es real o una trampa <span>antes de abrirlo.</span></h1>
+        <p class="hero-sub">
+          SpyFox analiza remitentes, enlaces ocultos, copias ocultas (BCC), reputación de dominios e intención del mensaje con IA en la nube, directamente en tu navegador.
+        </p>
+        <div class="hero-cta">
+          <button type="button" class="btn btn-primary btn-lg js-install-btn">
+            Instalar en Chrome
+          </button>
+          <a href="#instalar" class="btn btn-lg">Ver pasos (15 seg)</a>
+        </div>
+        <div class="hero-meta">
+          <span>✓ Gratis para probar</span>
+          <span>✓ Chrome, Edge, Brave y Opera</span>
+          <span>✓ Sin claves ni configuración</span>
+        </div>
+      </div>
+
+      <!-- Vista previa clara de bandeja -->
+      <div class="mockup-card" aria-label="Vista previa de SpyFox en la bandeja de entrada">
+        <div class="mock-top">
+          <div class="mock-dots"><i></i><i></i><i></i></div>
+          <span>Recibidos · Protegido por SpyFox 2.0</span>
+        </div>
+        <div class="mock-row is-danger">
+          <span class="pill pill-err">Phishing · 100</span>
+          <div class="mock-text">
+            <strong>Tu cuenta ha sido bloqueada por 24 horas</strong>
+            <span>Cuenta personal suplantando área oficial · enlace externo</span>
+          </div>
+        </div>
+        <div class="mock-row">
+          <span class="pill pill-warn">Precaución · 45</span>
+          <div class="mock-text">
+            <strong>Paquete retenido — confirmar dirección</strong>
+            <span>Remitente nuevo con enlace acortado sin verificar</span>
+          </div>
+        </div>
+        <div class="mock-row">
+          <span class="pill pill-ok">✓ Seguro</span>
+          <div class="mock-text">
+            <strong>Convocatoria oficial · Trabaja con Nosotros</strong>
+            <span>Dominio verificado · SPF y DMARC correctos</span>
+          </div>
+        </div>
+        <div class="mock-bot">
+          <img src="assets/bot-avatar.png" alt="SpyFox Bot">
+          <p><strong>SpyFox Bot:</strong> Este correo usa un formulario externo para pedir tu contraseña. Elimínalo sin hacer clic en “MI CUENTA”.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Funciones -->
+  <section id="funciones" class="sec">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Protección real pensada para el día a día</h2>
+        <p>Diseñado para la comunidad universitaria y equipos que reciben decenas de correos diarios y necesitan respuestas claras en segundos.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <div class="card-ico">👁️</div>
+          <h3>Detección sin abrir el correo</h3>
+          <p>Analiza cuerpo, enlaces reales, Reply-To y BCC en segundo plano sin marcar como leídos tus mensajes. El veredicto afuera coincide con el de adentro.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico">☁️</div>
+          <h3>IA en la nube sin esfuerzo</h3>
+          <p>Funciona en cualquier computadora gracias a modelos rápidos en la nube (NVIDIA NIM) mediante nuestro servidor seguro, sin instalar programas pesados.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico">🗑️</div>
+          <h3>Eliminar, Spam y Bloquear</h3>
+          <p>Acciones reales con un clic desde el panel o el escáner masivo de bandeja, además de listas negra (Bloqueados) y blanca (Confiables).</p>
+        </article>
+        <article class="card">
+          <div class="card-ico">📈</div>
+          <h3>Prioridad de riesgo</h3>
+          <p>La pestaña Actividad ordena automáticamente las amenazas más peligrosas al inicio para que atiendas lo crítico primero.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico">🤖</div>
+          <h3>Bot IA con contexto aislado</h3>
+          <p>Pregunta tus dudas sobre un correo específico en español sencillo. Al cambiar de correo, el contexto se limpia automáticamente.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico">🌐</div>
+          <h3>Verificación real de dominios</h3>
+          <p>Consulta en vivo antigüedad del dominio (RDAP), SPF y DMARC (Google DNS) y base Tranco para reducir falsas alarmas en sitios legítimos.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Instalación -->
+  <section id="instalar" class="sec sec-alt">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Instala SpyFox 2.0 en 3 pasos</h2>
+        <p id="install-subtitle">Mientras Chrome Web Store aprueba la ficha oficial (1–3 días), puedes instalar la versión limpia lista para usar en segundos.</p>
+      </div>
+      <div class="steps-grid">
+        <div class="card">
+          <div class="step-num">1</div>
+          <h3>Descarga y descomprime</h3>
+          <p>Pulsa <strong>Instalar en Chrome</strong> para bajar <code>spyfox-store-v2.0.0.zip</code> y extrae la carpeta en tu equipo.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">2</div>
+          <h3>Abre tus extensiones</h3>
+          <p>Pega esta dirección en una pestaña nueva de Chrome, Edge o Brave y activa <strong>Modo de desarrollador</strong>.</p>
+          <div class="copy-box">
+            <span>chrome://extensions</span>
+            <button type="button" class="btn btn-sm js-copy-ext">Copiar</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="step-num">3</div>
+          <h3>Carga y protege tu correo</h3>
+          <p>Haz clic en <strong>Cargar descomprimida</strong>, selecciona la carpeta extraída y recarga Gmail u Outlook Web.</p>
+        </div>
+      </div>
+      <div class="note-box">
+        🔒 <strong>100% listo y seguro:</strong> el paquete descargable <strong>no incluye claves privadas</strong>. La IA funciona a través del servidor seguro de SpyFox en Supabase.
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <span>SpyFox 2.0 · Escudo Anti-Phishing para la comunidad universitaria</span>
+      <div>
+        <a href="privacy.html">Política de Privacidad</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/AMVMesias/Extension-SpyFox" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal guía al descargar -->
+  <div class="modal-bg" id="install-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-title">¡Descarga iniciada!</h3>
+        <button type="button" class="close-btn" id="close-modal" aria-label="Cerrar">×</button>
+      </div>
+      <p style="margin:0;color:#334155;font-size:14.5px;">
+        Chrome solo permite el botón automático <em>“Agregar extensión”</em> cuando la ficha ya está aprobada en Chrome Web Store. Mientras tanto, instálala en 15 segundos:
+      </p>
+      <ol>
+        <li>Descomprime <strong>spyfox-store-v2.0.0.zip</strong> en una carpeta fija.</li>
+        <li>Abre <code>chrome://extensions</code> y activa <strong>Modo de desarrollador</strong> (arriba a la derecha).</li>
+        <li>Pulsa <strong>Cargar descomprimida</strong>, elige la carpeta y recarga tu pestaña de Gmail u Outlook.</li>
+      </ol>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary js-copy-ext">Copiar chrome://extensions</button>
+        <a class="btn" href="downloads/spyfox-store-v2.0.0.zip" download>Descargar otra vez</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Cuando Google apruebe la extensión en Chrome Web Store, pega aquí su URL oficial:
+    // Ej.: const CHROME_STORE_URL = 'https://chromewebstore.google.com/detail/spyfox/TU_ID';
+    const CHROME_STORE_URL = '';
+    const ZIP_URL = 'downloads/spyfox-store-v2.0.0.zip';
+
+    const modal = document.getElementById('install-modal');
+    const closeBtn = document.getElementById('close-modal');
+
+    if (CHROME_STORE_URL) {
+      const sub = document.getElementById('install-subtitle');
+      if (sub) sub.textContent = 'Disponible directamente en Chrome Web Store con instalación en un clic.';
+    }
+
+    document.querySelectorAll('.js-install-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (CHROME_STORE_URL) {
+          window.open(CHROME_STORE_URL, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        const a = document.createElement('a');
+        a.href = ZIP_URL;
+        a.download = 'spyfox-store-v2.0.0.zip';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        modal.hidden = false;
+      });
+    });
+
+    closeBtn.addEventListener('click', function () { modal.hidden = true; });
+    modal.addEventListener('click', function (ev) { if (ev.target === modal) modal.hidden = true; });
+    document.addEventListener('keydown', function (ev) { if (ev.code === 'Escape') modal.hidden = true; });
+
+    document.querySelectorAll('.js-copy-ext').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const orig = btn.textContent;
+        navigator.clipboard.writeText('chrome://extensions').then(function () {
+          btn.textContent = '¡Copiado!';
+          setTimeout(function () { btn.textContent = orig; }, 1600);
+        }).catch(function () {});
+      });
+    });
+  </script>
+</body>
+</html>
