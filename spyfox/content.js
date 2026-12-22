@@ -30,6 +30,10 @@
   const MAX_HISTORY = 100;
   const MAX_SEEN = 1000;
   const MAX_ALERTS = 500;
+  const MAX_VERDICTS = 250;
+  const VERDICT_SCHEMA_VERSION = 3;
+  const AUTO_CONCURRENCY = 3;
+  const BULK_CONCURRENCY = 3;
   const DEBOUNCE_MS = 320;
 
   // ===== Estado en memoria =================================================
@@ -41,16 +45,18 @@
   let highRiskEmails = new Set(); // remitentes que dieron rojo en esta sesión/historial
   let myAccount = '';
   let detectedOrg = '';
-  const cache = new Map(); // clave -> { datos, reglas, ia, chat: [], activeTab, aviso, messageEl }
-  const deepBySig = new Map(); // "email|asuntoNorm" -> { datos, reglas, ia, domainRep, threadId }
-  const deepByThread = new Map(); // threadId -> { datos, reglas, ia, domainRep }
-  const persistedVerdicts = new Map(); // "email|asuntoNorm" -> { email, asunto, nivel, score, iaVeredicto, iaCategoria, fecha }
+  const cache = new Map(); // clave -> { datos, reglas, ia, domainRep, chat: [], activeTab, aviso, isOpenEmail }
+  const deepBySig = new Map(); // "email|asuntoNorm" -> rec unificado completo
+  const deepByThread = new Map(); // threadId / permthid / legacyThreadId -> rec unificado completo
+  const persistedVerdicts = new Map(); // threadKey / sig -> veredicto completo persistente (v3)
+  let persistVerdictsTimer = null;
   let activeEmailKey = '';
   const alertSeen = new Set();
   let overlay = null;      // { tipo: 'panel', clave, chip, nodo }
   let linkModal = null;
   let scanTimer = null;
   let observer = null;
+  let rowObserver = null;
   let toastTimer = null;
 
   // ===== Utilidades seguras de Chrome y DOM ================================
@@ -310,8 +316,9 @@
     return out;
   }
 
-  /** Extrae señales forenses del DOM/HTML: ofuscación, formularios incrustados, solo-imagen, rastreadores y fallos SPF/DKIM */
-  function extractHtmlSignals(bodyEl, container, texto, enlaces) {
+  /** Extrae señales forenses del DOM/HTML (funciona igual en DOM vivo y en HTML desconectado de view=pt) */
+  function extractHtmlSignals(bodyEl, container, texto, enlaces, extra) {
+    extra = extra || {};
     const out = {
       hasEmbeddedForm: false,
       unsafeUriCount: 0,
@@ -319,11 +326,12 @@
       imageOnlyLink: false,
       imageOnlyHost: '',
       trackers: [],
-      authFailed: false,
-      isBcc: false,
-      bccText: ''
+      authFailed: !!extra.authFailed,
+      isBcc: !!extra.isBcc,
+      bccText: String(extra.bccText || '')
     };
     if (!bodyEl) return out;
+    const isLive = !!bodyEl.isConnected;
 
     // 1. Formularios o campos de contraseña incrustados directamente en el correo
     if (bodyEl.querySelector('form, input[type="password"]')) {
@@ -343,16 +351,25 @@
     for (let i = 0; i < spans.length; i++) {
       const n = spans[i];
       if (n.closest('.gmail_quote, .gmail_attr, .ajR, blockquote')) continue;
-      // Los boletines suelen poner un preheader oculto al inicio del correo (max-height:0 / class preheader)
       if (/preheader|preview/i.test(n.className || '')) continue;
       const ownText = Array.from(n.childNodes)
         .filter(function (c) { return c.nodeType === 3; })
         .map(function (c) { return c.nodeValue || ''; }).join('').trim();
       if (ownText.length < 24) continue;
-      const st = getComputedStyle(n);
-      const fs = parseFloat(st.fontSize) || 12;
-      if (fs <= 1 || st.visibility === 'hidden' || parseFloat(st.opacity) === 0 ||
-          (st.color && st.backgroundColor && st.color === st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)')) {
+      let isHidden = false;
+      if (isLive) {
+        const st = getComputedStyle(n);
+        const fs = parseFloat(st.fontSize) || 12;
+        isHidden = fs <= 1 || st.visibility === 'hidden' || parseFloat(st.opacity) === 0 ||
+          (st.color && st.backgroundColor && st.color === st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)');
+      } else if (n.style) {
+        const fsRaw = n.style.fontSize || '';
+        const fs = fsRaw ? parseFloat(fsRaw) : 12;
+        isHidden = (fsRaw && fs <= 1) || n.style.visibility === 'hidden' || n.style.opacity === '0' ||
+          n.style.display === 'none' ||
+          (n.style.color && n.style.backgroundColor && n.style.color.toLowerCase() === n.style.backgroundColor.toLowerCase());
+      }
+      if (isHidden) {
         out.hiddenTextBlocks++;
         if (out.hiddenTextBlocks >= 6) break;
       }
@@ -360,16 +377,27 @@
 
     // 4. Correo "solo imagen" con enlace externo (técnica Text-in-Image evasion)
     const imgs = Array.from(bodyEl.querySelectorAll('img'));
+    const TRACKER_RX = /(\/open|\/track|\/pixel|\/beacon|mailtrack|mixmax|hubspot|sendgrid\.net\/wf\/open|list-manage\.com\/track|mailchimp|yesware|streak\.com|getnotify|bananatag|doubleclick)/i;
     const linkedBigImg = imgs.find(function (im) {
       const a = im.closest('a[href]');
       if (!a) return false;
-      const r = im.getBoundingClientRect();
-      const w = r.width || Number(im.getAttribute('width')) || 0;
-      const h = r.height || Number(im.getAttribute('height')) || 0;
-      return w >= 120 && h >= 60;
+      const wAttr = Number(im.getAttribute('width')) || parseFloat((im.style && im.style.width) || '') || 0;
+      const hAttr = Number(im.getAttribute('height')) || parseFloat((im.style && im.style.height) || '') || 0;
+      if (isLive) {
+        const r = im.getBoundingClientRect();
+        const w = r.width || wAttr;
+        const h = r.height || hAttr;
+        return w >= 120 && h >= 60;
+      }
+      if (wAttr >= 120 && hAttr >= 60) return true;
+      if (wAttr > 0 && wAttr <= 2 && hAttr > 0 && hAttr <= 2) return false;
+      const src = im.getAttribute('src') || '';
+      if (TRACKER_RX.test(src)) return false;
+      return !wAttr && !hAttr && imgs.length <= 4;
     });
     if (linkedBigImg && String(texto || '').trim().length < 90) {
-      const real = ANALYZER.urlReal(linkedBigImg.closest('a[href]').href);
+      const rawLink = linkedBigImg.closest('a[href]').getAttribute('href') || linkedBigImg.closest('a[href]').href || '';
+      const real = ANALYZER.urlReal(rawLink);
       try {
         const u = new URL(real);
         const h = u.hostname.toLowerCase().replace(/^www\./, '');
@@ -382,20 +410,18 @@
 
     // 5. Píxeles rastreadores de apertura (1x1 / beacons conocidos)
     const trackerHosts = new Set();
-    const TRACKER_RX = /(\/open|\/track|\/pixel|\/beacon|mailtrack|mixmax|hubspot|sendgrid\.net\/wf\/open|list-manage\.com\/track|mailchimp|yesware|streak\.com|getnotify|bananatag|doubleclick)/i;
     imgs.forEach(function (im) {
       const src = im.getAttribute('src') || '';
       if (!/^https?:\/\//i.test(src)) return;
       const wAttr = Number(im.getAttribute('width'));
       const hAttr = Number(im.getAttribute('height'));
-      const r = im.getBoundingClientRect();
+      const r = isLive ? im.getBoundingClientRect() : { width: 0, height: 0 };
       const isTiny = (wAttr > 0 && wAttr <= 2 && hAttr > 0 && hAttr <= 2) ||
         (r.width > 0 && r.width <= 2 && r.height > 0 && r.height <= 2);
       if (isTiny || TRACKER_RX.test(src)) {
         try {
           const u = new URL(src);
           let host = u.hostname.toLowerCase().replace(/^www\./, '');
-          // Si Gmail proxy (ci3.googleusercontent.com/meips/...#https://tracker...) incluye URL original tras '#'
           const hashIdx = src.indexOf('#http');
           if (hashIdx !== -1) {
             try { host = new URL(src.slice(hashIdx + 1)).hostname.toLowerCase().replace(/^www\./, ''); } catch (_) {}
@@ -417,16 +443,17 @@
       );
       if (authWarn) out.authFailed = true;
 
-      // Detectar "para bcc: mí" / "bcc: comunidad-espe" / "cco:" en cualquier nodo de cabecera del mensaje
-      const recipNodes = container.querySelectorAll('.hb, .g2, .iw, .gE, [aria-label*="bcc" i], [aria-label*="cco" i]');
-      for (let rIdx = 0; rIdx < recipNodes.length; rIdx++) {
-        const rNode = recipNodes[rIdx];
-        const recipTxt = ((rNode.textContent || '') + ' ' + (rNode.getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
-        const bm = recipTxt.match(/\b(?:bcc|cco)\s*:\s*([^,\n;]{1,60})/i);
-        if (bm) {
-          out.isBcc = true;
-          out.bccText = bm[0].trim();
-          break;
+      if (!out.isBcc) {
+        const recipNodes = container.querySelectorAll('.hb, .g2, .iw, .gE, [aria-label*="bcc" i], [aria-label*="cco" i]');
+        for (let rIdx = 0; rIdx < recipNodes.length; rIdx++) {
+          const rNode = recipNodes[rIdx];
+          const recipTxt = ((rNode.textContent || '') + ' ' + (rNode.getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
+          const bm = recipTxt.match(/\b(?:bcc|cco)\s*:\s*([^,\n;]{1,60})/i);
+          if (bm) {
+            out.isBcc = true;
+            out.bccText = bm[0].trim();
+            break;
+          }
         }
       }
     }
@@ -488,13 +515,14 @@
     const replyTo = extractReplyTo(container);
     const htmlSignals = extractHtmlSignals(bodyEl, container, cuerpo, enlaces);
 
-    const msgId = container.getAttribute('data-message-id') ||
-      container.getAttribute('data-legacy-message-id') || '';
-    const threadNode = container.querySelector('[data-legacy-thread-id], [data-thread-id]') ||
-      (mainZone && mainZone.querySelector ? mainZone.querySelector('h2.hP[data-legacy-thread-id], h2.hP[data-thread-perm-id], [data-legacy-thread-id], [data-thread-id]') : null);
-    const threadId = threadNode
-      ? (threadNode.getAttribute('data-legacy-thread-id') || threadNode.getAttribute('data-thread-perm-id') || threadNode.getAttribute('data-thread-id') || '')
-      : '';
+    const legacyMsgId = container.getAttribute('data-legacy-message-id') || '';
+    const msgId = legacyMsgId || container.getAttribute('data-message-id') || '';
+    const threadNode = container.querySelector('[data-legacy-thread-id], [data-thread-perm-id], [data-thread-id]') ||
+      (mainZone && mainZone.querySelector ? mainZone.querySelector('h2.hP[data-legacy-thread-id], h2.hP[data-thread-perm-id], [data-legacy-thread-id], [data-thread-perm-id], [data-thread-id]') : null);
+    const legacyThreadId = threadNode ? (threadNode.getAttribute('data-legacy-thread-id') || '') : '';
+    const rawPerm = threadNode ? (threadNode.getAttribute('data-thread-perm-id') || threadNode.getAttribute('data-thread-id') || '') : '';
+    const permthid = rawPerm.replace(/^#/, '');
+    const threadId = legacyThreadId || permthid || '';
     const contentHash = hashStr(email + '|' + asunto + '|' + cuerpo.slice(0, 220));
     const clave = msgId ? (msgId + '_' + contentHash) : ('sf_' + contentHash);
     const alertKey = msgId || threadId || ('sf_' + hashStr(email + '|' + normalizeSubject(asunto)));
@@ -503,6 +531,9 @@
       clave: clave,
       alertKey: alertKey,
       threadId: threadId,
+      legacyThreadId: legacyThreadId,
+      permthid: permthid,
+      lastMsgId: legacyMsgId || msgId,
       nombre: nombre,
       email: email,
       replyTo: replyTo,
@@ -511,9 +542,279 @@
       enlaces: enlaces,
       adjuntos: adjuntos,
       htmlSignals: htmlSignals,
+      isFull: true,
       anchor: anchor,
       container: container
     };
+  }
+
+  // ===== Lector silencioso de correo completo en Gmail (view=pt, solo lectura) =====
+
+  let cachedGmailIk = '';
+  const printFetchInFlight = new Map();
+
+  function getGmailBasePath() {
+    const m = location.pathname.match(/^(\/mail\/u\/\d+)/);
+    return m ? m[1] : '/mail/u/0';
+  }
+
+  function getGmailIk() {
+    if (cachedGmailIk) return cachedGmailIk;
+    try {
+      const fromBridge = document.documentElement && document.documentElement.dataset && document.documentElement.dataset.spyfoxIk;
+      if (fromBridge && /^[a-z0-9]{6,24}$/i.test(fromBridge)) {
+        cachedGmailIk = fromBridge;
+        return cachedGmailIk;
+      }
+      const linkWithIk = document.querySelector('a[href*="ik="], img[src*="ik="]');
+      if (linkWithIk) {
+        const raw = linkWithIk.getAttribute('href') || linkWithIk.getAttribute('src') || '';
+        const m = raw.match(/[?&]ik=([a-z0-9]{6,24})/i);
+        if (m) { cachedGmailIk = m[1]; return cachedGmailIk; }
+      }
+      const scripts = document.scripts || [];
+      for (let i = 0; i < scripts.length; i++) {
+        const txt = scripts[i].textContent || '';
+        if (!txt || txt.length > 400000) continue;
+        const m = txt.match(/["']ik["']\s*:\s*["']([a-z0-9]{6,24})["']/i) ||
+          txt.match(/[?&]ik=([a-z0-9]{6,24})/i) ||
+          (txt.includes('GLOBALS=[') ? txt.match(/GLOBALS\s*=\s*\[(?:[^,\]]*,){9}\s*["']([a-z0-9]{6,24})["']/i) : null);
+        if (m) { cachedGmailIk = m[1]; return cachedGmailIk; }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function extractCleanTextFromNode(node) {
+    if (!node) return '';
+    const owner = node.ownerDocument || document;
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll('style, script, noscript, title, head, meta, link').forEach(function (n) { n.remove(); });
+    clone.querySelectorAll('br').forEach(function (br) { br.replaceWith(owner.createTextNode('\n')); });
+    clone.querySelectorAll('p, div, tr, li, h1, h2, h3, h4, h5, h6, blockquote').forEach(function (blk) {
+      blk.appendChild(owner.createTextNode('\n'));
+    });
+    return (clone.textContent || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function parseGmailPrintHtml(htmlText, rowData) {
+    if (!htmlText || htmlText.length < 120) return null;
+    const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+    let msgTables = Array.from(doc.querySelectorAll('table.message'));
+    if (!msgTables.length) {
+      const fallbackMain = doc.querySelector('.maincontent');
+      if (fallbackMain && !doc.querySelector('form[action*="ServiceLogin"], input[type="password"]')) {
+        msgTables = [fallbackMain];
+      } else {
+        return null;
+      }
+    }
+
+    const rowEmails = new Set(
+      [rowData && rowData.email].concat(Array.isArray(rowData && rowData.senderEmails) ? rowData.senderEmails : [])
+        .filter(Boolean).map(function (e) { return String(e).toLowerCase(); })
+    );
+    function fromEmailOfTable(tbl) {
+      const firstRow = tbl.rows && tbl.rows[0];
+      const firstTd = firstRow && firstRow.cells && firstRow.cells[0] ? firstRow.cells[0] : tbl.querySelector('tr td');
+      const m = firstTd ? (firstTd.textContent || '').match(EMAIL_RX) : null;
+      return m ? m[0].toLowerCase() : '';
+    }
+
+    let targetTable = msgTables[msgTables.length - 1];
+    for (let i = msgTables.length - 1; i >= 0; i--) {
+      const em = fromEmailOfTable(msgTables[i]);
+      if (em && rowEmails.has(em) && (!myAccount || em !== myAccount)) {
+        targetTable = msgTables[i];
+        break;
+      }
+    }
+    if (myAccount && fromEmailOfTable(targetTable) === myAccount) {
+      for (let i = msgTables.length - 1; i >= 0; i--) {
+        const em = fromEmailOfTable(msgTables[i]);
+        if (em && em !== myAccount) { targetTable = msgTables[i]; break; }
+      }
+    }
+
+    const subjNode = doc.querySelector('.maincontent font[size="+1"] b, .maincontent h2, .bodycontainer font[size="+1"] b');
+    const asunto = (subjNode && subjNode.textContent ? subjNode.textContent.trim() : '') || (rowData && rowData.asunto) || '';
+
+    const directRows = Array.from(targetTable.rows || []).filter(function (tr) {
+      return tr.closest('table') === targetTable;
+    });
+    const fromCell = (directRows[0] && directRows[0].cells && directRows[0].cells[0]) || targetTable.querySelector('tr td');
+    const fromTxt = fromCell ? (fromCell.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    const fromMatch = fromTxt.match(EMAIL_RX);
+    const email = (fromMatch ? fromMatch[0].toLowerCase() : '') || (rowData && rowData.email) || '';
+    const boldName = fromCell ? fromCell.querySelector('b') : null;
+    let nombre = boldName ? boldName.textContent.trim() : '';
+    if (!nombre && fromMatch) {
+      nombre = fromTxt.slice(0, fromTxt.indexOf(fromMatch[0])).replace(/[<>"]/g, '').trim();
+    }
+    if (!nombre) nombre = (rowData && rowData.nombre) || email;
+
+    let replyTo = '';
+    let isBcc = false;
+    let bccText = '';
+    const recipNodes = [];
+    const recipFont = targetTable.querySelector('.recipient');
+    if (recipFont) recipNodes.push(recipFont);
+    if (directRows[1] && !recipNodes.includes(directRows[1])) recipNodes.push(directRows[1]);
+    recipNodes.forEach(function (rn) {
+      const lines = Array.from(rn.querySelectorAll('div, tr, p')).map(function (n) {
+        return (n.textContent || '').replace(/\s+/g, ' ').trim();
+      }).filter(Boolean);
+      if (!lines.length) {
+        const whole = (rn.textContent || '').replace(/\s+/g, ' ').trim();
+        if (whole) lines.push(whole);
+      }
+      lines.forEach(function (line) {
+        if (!replyTo && /^(?:reply-to|responder\s+a)\s*:/i.test(line)) {
+          const rm = line.match(EMAIL_RX);
+          if (rm) replyTo = rm[0].toLowerCase();
+        }
+        const bm = line.match(/\b(?:bcc|cco)\s*:\s*([^,\n;]{1,60})/i);
+        if (bm && !isBcc) {
+          isBcc = true;
+          bccText = bm[0].trim();
+        } else if (!isBcc && /\bundisclosed[- ]recipients\b/i.test(line)) {
+          isBcc = true;
+          bccText = 'undisclosed-recipients';
+        }
+      });
+    });
+
+    let bodyNode = null;
+    if (directRows.length >= 3) {
+      bodyNode = directRows[2].querySelector('table[cellpadding="12"] td > div, table[cellpadding="12"] td, td[colspan="2"]') || directRows[2];
+    } else if (directRows.length === 2 && !directRows[1].querySelector('.recipient')) {
+      bodyNode = directRows[1];
+    } else {
+      bodyNode = targetTable;
+    }
+
+    const attSeen = new Set();
+    const adjuntos = [];
+    function pushAtt(name) {
+      const clean = String(name || '').trim();
+      if (!clean || clean.length > 140 || !/\.[a-z0-9]{2,6}$/i.test(clean)) return;
+      const k = clean.toLowerCase();
+      if (attSeen.has(k)) return;
+      attSeen.add(k);
+      adjuntos.push({ nombre: clean, tamano: '' });
+    }
+    targetTable.querySelectorAll('table.att b, .att b, a[href*="view=att"]').forEach(function (n) {
+      pushAtt(n.textContent || n.getAttribute('title') || '');
+    });
+    ((rowData && rowData.adjuntos) || []).forEach(function (a) { pushAtt(a && a.nombre ? a.nombre : a); });
+
+    const enlaces = [];
+    if (bodyNode) {
+      bodyNode.querySelectorAll('a[href]').forEach(function (a) {
+        if (a.closest('table.att, .att')) return;
+        const rawHref = (a.getAttribute('href') || '').trim();
+        if (!rawHref || !/^https?:\/\//i.test(rawHref)) return;
+        if (/^https?:\/\/mail\.google\.com\/mail\/.*[?&]view=att\b/i.test(rawHref)) return;
+        const texto = (a.textContent || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+        enlaces.push({ texto: texto, href: rawHref });
+      });
+    }
+
+    let cuerpo = '';
+    if (bodyNode) {
+      const bodyClone = bodyNode.cloneNode(true);
+      bodyClone.querySelectorAll('table.att, .att').forEach(function (n) { n.remove(); });
+      cuerpo = extractCleanTextFromNode(bodyClone);
+    }
+    if (!cuerpo) cuerpo = (rowData && rowData.cuerpo) || '';
+
+    const htmlSignals = extractHtmlSignals(bodyNode, null, cuerpo, enlaces, {
+      isBcc: isBcc,
+      bccText: bccText,
+      authFailed: false
+    });
+
+    const legacyThreadId = (rowData && rowData.legacyThreadId) || '';
+    const permthid = (rowData && rowData.permthid) || '';
+    const lastMsgId = (rowData && rowData.lastMsgId) || '';
+    const threadId = (rowData && rowData.threadId) || legacyThreadId || permthid || '';
+    const contentHash = hashStr(email + '|' + asunto + '|' + cuerpo.slice(0, 220));
+    const clave = (lastMsgId || threadId)
+      ? ((lastMsgId || threadId) + '_' + contentHash)
+      : ('sf_' + contentHash);
+    const alertKey = lastMsgId || threadId || ('sf_' + hashStr(email + '|' + normalizeSubject(asunto)));
+
+    return {
+      clave: clave,
+      alertKey: alertKey,
+      threadId: threadId,
+      legacyThreadId: legacyThreadId,
+      permthid: permthid,
+      lastMsgId: lastMsgId,
+      nombre: nombre,
+      email: email,
+      replyTo: replyTo,
+      asunto: asunto,
+      cuerpo: cuerpo,
+      enlaces: enlaces,
+      adjuntos: adjuntos,
+      htmlSignals: htmlSignals,
+      isFull: true,
+      source: 'gmail-print'
+    };
+  }
+
+  async function fetchGmailFullEmail(rowData) {
+    if (IS_OUTLOOK || !rowData) return null;
+    const permthid = rowData.permthid || '';
+    const legacyId = rowData.legacyThreadId || '';
+    if (!permthid && !legacyId) return null;
+
+    const fetchKey = permthid || legacyId;
+    if (printFetchInFlight.has(fetchKey)) return printFetchInFlight.get(fetchKey);
+
+    const job = (async function () {
+      const ik = getGmailIk();
+      const base = location.origin + getGmailBasePath() + '/';
+      const urls = [];
+      if (permthid) {
+        urls.push(base + '?' + (ik ? ('ik=' + encodeURIComponent(ik) + '&') : '') + 'view=pt&search=all&permthid=' + encodeURIComponent(permthid));
+      }
+      if (legacyId) {
+        urls.push(base + '?' + (ik ? ('ik=' + encodeURIComponent(ik) + '&') : '') + 'view=pt&search=all&th=' + encodeURIComponent(legacyId));
+      }
+
+      for (let i = 0; i < urls.length; i++) {
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(function () { ctl.abort(); }, 10000);
+          let res;
+          try {
+            res = await fetch(urls[i], { method: 'GET', credentials: 'include', signal: ctl.signal });
+          } finally {
+            clearTimeout(timer);
+          }
+          if (!res || !res.ok) continue;
+          const html = await res.text();
+          const parsed = parseGmailPrintHtml(html, rowData);
+          if (parsed) return parsed;
+        } catch (e) {
+          console.debug('[SpyFox] fetchGmailFullEmail intento fallido:', e && e.message);
+        }
+      }
+      return null;
+    })();
+
+    printFetchInFlight.set(fetchKey, job);
+    try {
+      return await job;
+    } finally {
+      printFetchInFlight.delete(fetchKey);
+    }
   }
 
   // ===== Acciones reales sobre Gmail / Outlook =============================
@@ -820,13 +1121,19 @@
   function requestDomainRep(entrada) {
     if (!extAlive() || entrada.domainRepChecked) return;
     const dom = ANALYZER.dominioDeEmail(entrada.datos.email);
-    if (!dom || DEFAULTS.isFreeProvider(dom)) return;
+    if (!dom || DEFAULTS.isFreeProvider(dom)) {
+      entrada.domainRepChecked = true;
+      return;
+    }
     entrada.domainRepChecked = true;
     sendBG({ tipo: 'consultar-dominio', dominio: dom }).then(function (rep) {
       if (rep && rep.ok) {
         entrada.domainRep = rep;
+        const finalRes = combinedResult(entrada);
         saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, rep);
+        rememberPersistedVerdict(entrada.datos, entrada.reglas, entrada.ia, rep, finalRes);
         redrawEntry(entrada);
+        syncInboxRowForDatos(entrada.datos);
       }
     });
   }
@@ -836,20 +1143,31 @@
     if (aviso !== undefined) entrada.aviso = aviso;
     const res = combinedResult(entrada);
     if (res.level === 'rojo') highRiskEmails.add(entrada.datos.email);
+    saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep);
+    rememberPersistedVerdict(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep, res);
     redrawEntry(entrada);
     saveToHistory(entrada.datos, res);
+    syncInboxRowForDatos(entrada.datos);
   }
 
   function requestAI(entrada, force) {
     if (!extAlive()) return;
     if (!settings.aiEnabled) {
       entrada.ia = { estado: 'desactivada' };
+      const finalOff = combinedResult(entrada);
+      saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep);
+      rememberPersistedVerdict(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep, finalOff);
       redrawEntry(entrada);
+      syncInboxRowForDatos(entrada.datos);
       return;
     }
     if (!force && !settings.aiAutoAnalyze) {
       entrada.ia = { estado: 'manual' };
+      const finalMan = combinedResult(entrada);
+      saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep);
+      rememberPersistedVerdict(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep, finalMan);
       redrawEntry(entrada);
+      syncInboxRowForDatos(entrada.datos);
       return;
     }
     if (entrada.reglas && entrada.reglas.trusted && !force) {
@@ -884,18 +1202,20 @@
       }
     }).then(function (resp) {
       entrada.ia = resp || { estado: 'error', error: 'Sin respuesta de IA.' };
+      if (resp && resp.domainRep && resp.domainRep.ok) {
+        entrada.domainRep = resp.domainRep;
+        entrada.domainRepChecked = true;
+      }
       const finalRes = combinedResult(entrada);
       saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep);
-      if (entrada.ia.estado === 'listo') {
-        rememberPersistedVerdict(entrada.datos, finalRes);
-      }
+      rememberPersistedVerdict(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep, finalRes);
       if (finalRes.level === 'rojo') highRiskEmails.add(entrada.datos.email);
       redrawEntry(entrada);
       if (entrada.ia.estado === 'listo') {
         saveToHistory(entrada.datos, finalRes);
         recordKnownSender(entrada.datos.email, finalRes.level);
-        tagInboxRows();
       }
+      syncInboxRowForDatos(entrada.datos);
     });
   }
 
@@ -1453,13 +1773,27 @@
     const delBtn = el('button', 'spyfox-btn spyfox-btn-danger', 'Eliminar');
     delBtn.type = 'button';
     delBtn.title = 'Mover este correo a la papelera';
-    delBtn.addEventListener('click', function () { triggerNativeDelete(entrada); });
+    delBtn.addEventListener('click', function () {
+      if (!entrada.isOpenEmail && entrada.rowData) {
+        cerrarSuperpuesto(false);
+        deleteOrSpamInboxRows([{ rowData: entrada.rowData }], 'delete');
+      } else {
+        triggerNativeDelete(entrada);
+      }
+    });
     row.appendChild(delBtn);
 
     const spamBtn = el('button', 'spyfox-btn spyfox-btn-danger-soft', 'Spam');
     spamBtn.type = 'button';
     spamBtn.title = 'Marcar como Spam / Phishing en el correo';
-    spamBtn.addEventListener('click', function () { triggerNativeSpam(entrada); });
+    spamBtn.addEventListener('click', function () {
+      if (!entrada.isOpenEmail && entrada.rowData) {
+        cerrarSuperpuesto(false);
+        deleteOrSpamInboxRows([{ rowData: entrada.rowData }], 'spam');
+      } else {
+        triggerNativeSpam(entrada);
+      }
+    });
     row.appendChild(spamBtn);
 
     const blockBtn = el('button', 'spyfox-btn', res.blocked ? 'Bloqueado ✓' : 'Bloquear remitente');
@@ -1622,7 +1956,7 @@
   }
 
   function evaluateAutoAlert(entrada) {
-    if (!settings.autoAlertHighRisk) return;
+    if (!settings.autoAlertHighRisk || !entrada || !entrada.isOpenEmail) return;
     const clave = entrada.datos.clave;
     const aKey = entrada.datos.alertKey || clave;
     if (alertSeen.has(aKey) || alertSeen.has(clave) || overlay || linkModal) return;
@@ -1758,9 +2092,13 @@
     if (returnFocus && m.enlace && m.enlace.isConnected) m.enlace.focus({ preventScroll: true });
   }
 
-  // ===== Escáner de bandeja completa (Gmail + Outlook) =====================
+  // ===== Motor unificado de bandeja y escáner silencioso (Gmail + Outlook) =====
 
-  const inboxCache = new Map(); // rowId -> { rowData, reglas, ia, final, deepScanned, isDeep }
+  const inboxCache = new Map(); // rowId -> { rowData, datos, reglas, domainRep, ia, final, isFull, aiAttempted }
+  const analyzingRows = new Set(); // rowId actualmente en análisis
+  const queuedRowMap = new Map();  // rowId -> { rowData, priority, addedAt }
+  const visibleRowIds = new Set(); // rowId visibles en viewport (prioridad máxima)
+  let activeAutoJobs = 0;
   let inboxScanning = false;
   let cancelInboxScan = false;
   let lastInboxReport = null;
@@ -1778,130 +2116,562 @@
     return String(email || '').trim().toLowerCase() + '|' + normalizeSubject(asunto);
   }
 
-  function saveDeepEntry(datos, reglas, ia, domainRep) {
-    if (!datos) return;
-    const rec = { datos: datos, reglas: reglas, ia: ia || null, domainRep: domainRep || null, threadId: datos.threadId || '' };
-    const sig = rowSig(datos.email, datos.asunto);
-    if (datos.email && sig !== '|') deepBySig.set(sig, rec);
-    if (datos.threadId) deepByThread.set(String(datos.threadId), rec);
+  function canonicalThreadKeys(obj) {
+    if (!obj) return [];
+    const set = new Set();
+    ['legacyThreadId', 'permthid', 'threadId'].forEach(function (k) {
+      const v = String(obj[k] || '').trim().replace(/^#/, '');
+      if (v) set.add(v);
+    });
+    return Array.from(set);
   }
 
-  function rememberPersistedVerdict(datos, res) {
-    if (!datos || !res || !datos.email) return;
+  function isMsgFresh(cached, target) {
+    if (!cached || !target) return true;
+    const cMsg = String(cached.lastMsgId || '').trim();
+    const tMsg = String(target.lastMsgId || '').trim();
+    if (cMsg && tMsg && cMsg !== tMsg) return false;
+    return true;
+  }
+
+  function saveDeepEntry(datos, reglas, ia, domainRep) {
+    if (!datos) return;
+    const rec = {
+      datos: datos,
+      reglas: reglas,
+      ia: ia || null,
+      domainRep: domainRep || null,
+      threadId: datos.threadId || datos.legacyThreadId || datos.permthid || '',
+      legacyThreadId: datos.legacyThreadId || '',
+      permthid: datos.permthid || '',
+      lastMsgId: datos.lastMsgId || '',
+      isFull: !!datos.isFull,
+      sensitivity: settings.sensitivity,
+      org: activeOrg(),
+      ts: Date.now()
+    };
     const sig = rowSig(datos.email, datos.asunto);
-    persistedVerdicts.set(sig, {
+    if (datos.email && sig !== '|') deepBySig.set(sig, rec);
+    canonicalThreadKeys(datos).forEach(function (k) { deepByThread.set(k, rec); });
+  }
+
+  function schedulePersistVerdicts() {
+    clearTimeout(persistVerdictsTimer);
+    persistVerdictsTimer = setTimeout(function () {
+      enqueue(async function () {
+        // Deduplicar por primaryKey y conservar los MAX_VERDICTS más recientes
+        const byPrimary = new Map();
+        persistedVerdicts.forEach(function (v) {
+          if (!v || v.v !== VERDICT_SCHEMA_VERSION || !v.key) return;
+          const prev = byPrimary.get(v.key);
+          if (!prev || (v.ts || 0) >= (prev.ts || 0)) byPrimary.set(v.key, v);
+        });
+        const sorted = Array.from(byPrimary.values())
+          .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); })
+          .slice(0, MAX_VERDICTS);
+        const patch = {};
+        patch[KEYS.verdicts] = sorted;
+        await writeStorage(patch);
+      });
+    }, 900);
+  }
+
+  function rememberPersistedVerdict(datos, reglas, ia, domainRep, finalRes) {
+    if (!datos || !reglas || !datos.email) return;
+    const res = finalRes || combinedResult({ datos: datos, reglas: reglas, domainRep: domainRep, ia: ia });
+    const sig = rowSig(datos.email, datos.asunto);
+    const tKeys = canonicalThreadKeys(datos);
+    const primaryKey = tKeys[0] || sig;
+    if (!primaryKey || primaryKey === '|') return;
+
+    const record = {
+      v: VERDICT_SCHEMA_VERSION,
+      key: primaryKey,
+      threadId: datos.threadId || '',
+      legacyThreadId: datos.legacyThreadId || '',
+      permthid: datos.permthid || '',
+      lastMsgId: datos.lastMsgId || '',
+      sig: sig,
       email: String(datos.email).trim().toLowerCase(),
+      nombre: String(datos.nombre || '').trim(),
       asunto: String(datos.asunto || '').trim(),
-      nivel: res.level,
-      score: res.score,
-      iaVeredicto: res.ia && res.ia.estado === 'listo' ? res.ia.veredicto : null,
-      iaCategoria: res.ia && res.ia.estado === 'listo' ? res.ia.categoria : null,
-      fecha: Date.now()
-    });
+      replyTo: String(datos.replyTo || '').trim(),
+      cuerpoPreview: String(datos.cuerpo || '').slice(0, 600),
+      enlaces: (datos.enlaces || []).slice(0, 10).map(function (e) {
+        return { texto: String((e && e.texto) || '').slice(0, 80), href: String((e && e.href) || '').slice(0, 300) };
+      }),
+      adjuntos: (datos.adjuntos || []).slice(0, 8),
+      htmlSignals: datos.htmlSignals || null,
+      reglas: reglas,
+      domainRep: domainRep && domainRep.ok ? domainRep : null,
+      ia: ia && ia.estado === 'listo' ? ia : null,
+      finalScore: res.score,
+      finalLevel: res.level,
+      sensitivity: settings.sensitivity,
+      org: activeOrg(),
+      isFull: !!datos.isFull,
+      ts: Date.now()
+    };
+
+    persistedVerdicts.set(primaryKey, record);
+    tKeys.forEach(function (k) { persistedVerdicts.set(k, record); });
+    if (sig && sig !== '|') persistedVerdicts.set(sig, record);
+    schedulePersistVerdicts();
   }
 
   function findDeepForRow(rowData) {
     if (!rowData) return null;
-    if (rowData.threadId && deepByThread.has(String(rowData.threadId))) {
-      return deepByThread.get(String(rowData.threadId));
+    const tKeys = canonicalThreadKeys(rowData);
+    for (let i = 0; i < tKeys.length; i++) {
+      const hit = deepByThread.get(tKeys[i]);
+      if (hit && isMsgFresh(hit, rowData)) return hit;
     }
     const primary = deepBySig.get(rowSig(rowData.email, rowData.asunto));
-    if (primary) return primary;
+    if (primary && isMsgFresh(primary, rowData)) return primary;
     const emails = Array.isArray(rowData.senderEmails) ? rowData.senderEmails : [];
     for (let i = 0; i < emails.length; i++) {
       const hit = deepBySig.get(rowSig(emails[i], rowData.asunto));
-      if (hit) return hit;
+      if (hit && isMsgFresh(hit, rowData)) return hit;
     }
     return null;
   }
 
   function findPersistedForRow(rowData) {
     if (!rowData) return null;
+    const curOrg = activeOrg();
+    function valid(p) {
+      if (!p || p.v !== VERDICT_SCHEMA_VERSION || !p.isFull || !p.reglas) return false;
+      if (p.sensitivity !== settings.sensitivity || (p.org || '') !== curOrg) return false;
+      if (!isMsgFresh(p, rowData)) return false;
+      if (settings.aiEnabled && settings.aiAutoAnalyze && !p.reglas.trusted && !p.reglas.blocked && !(p.ia && p.ia.estado === 'listo')) {
+        return false;
+      }
+      return true;
+    }
+    const tKeys = canonicalThreadKeys(rowData);
+    for (let i = 0; i < tKeys.length; i++) {
+      const hit = persistedVerdicts.get(tKeys[i]);
+      if (valid(hit)) return hit;
+    }
     const primary = persistedVerdicts.get(rowSig(rowData.email, rowData.asunto));
-    if (primary) return primary;
+    if (valid(primary)) return primary;
     const emails = Array.isArray(rowData.senderEmails) ? rowData.senderEmails : [];
     for (let i = 0; i < emails.length; i++) {
       const hit = persistedVerdicts.get(rowSig(emails[i], rowData.asunto));
-      if (hit) return hit;
+      if (valid(hit)) return hit;
     }
     return null;
   }
 
-  function mergePersistedVerdict(reglas, persisted) {
-    if (!persisted || !reglas) return null;
-    if (reglas.trusted || reglas.blocked) return null;
-    const shouldUse = !!(persisted.iaVeredicto || (persisted.nivel && persisted.nivel !== 'verde') || (persisted.score || 0) > (reglas.score || 0));
-    if (!shouldUse) return null;
-    const score = Math.max(reglas.score || 0, Math.min(100, Number(persisted.score) || 0));
-    const th = ANALYZER.UMBRALES[settings.sensitivity] || ANALYZER.UMBRALES.balanced;
-    const level = score >= th.rojo ? 'rojo' : score >= th.amarillo ? 'amarillo' : (persisted.nivel || 'verde');
+  function hydrateEntryFromPersisted(rowData, p) {
+    const datos = {
+      clave: (p.lastMsgId || p.threadId || p.key) + '_p',
+      alertKey: p.lastMsgId || p.threadId || p.key,
+      threadId: p.threadId || (rowData && rowData.threadId) || '',
+      legacyThreadId: p.legacyThreadId || (rowData && rowData.legacyThreadId) || '',
+      permthid: p.permthid || (rowData && rowData.permthid) || '',
+      lastMsgId: p.lastMsgId || (rowData && rowData.lastMsgId) || '',
+      nombre: p.nombre || (rowData && rowData.nombre) || '',
+      email: p.email || (rowData && rowData.email) || '',
+      replyTo: p.replyTo || '',
+      asunto: p.asunto || (rowData && rowData.asunto) || '',
+      cuerpo: p.cuerpoPreview || (rowData && rowData.cuerpo) || '',
+      enlaces: p.enlaces || [],
+      adjuntos: p.adjuntos || [],
+      htmlSignals: p.htmlSignals || null,
+      isFull: true
+    };
+    // Re-evaluar listas blanca/negra actuales sin volver a llamar a la IA
+    const blockedNow = isEmailBlocked(datos.email);
+    const trustedNow = ANALYZER.analyzeEmail({
+      email: datos.email,
+      trusted: trustedList,
+      blocked: blockedList
+    }).trusted;
+    const reglas = (blockedNow !== !!p.reglas.blocked || trustedNow !== !!p.reglas.trusted)
+      ? runHeuristics(datos)
+      : p.reglas;
+    const domainRep = p.domainRep || null;
+    const ia = p.ia || null;
+    const final = combinedResult({ datos: datos, reglas: reglas, domainRep: domainRep, ia: ia });
+    saveDeepEntry(datos, reglas, ia, domainRep);
     return {
-      final: Object.assign({}, reglas, {
-        score: score,
-        level: level,
-        reasons: (reglas.reasons && reglas.reasons.length) ? reglas.reasons : (level !== 'verde'
-          ? [{ regla: 'HISTORIAL_IA', puntos: score, texto: 'Detectado previamente al analizar este correo' + (persisted.iaCategoria ? ' (' + persisted.iaCategoria + ')' : '') + '.' }]
-          : [])
-      }),
-      ia: persisted.iaVeredicto ? {
-        estado: 'listo',
-        veredicto: persisted.iaVeredicto,
-        categoria: persisted.iaCategoria || '',
-        resumen: persisted.iaCategoria ? ('Veredicto previo IA: ' + persisted.iaCategoria) : 'Correo analizado previamente con NVIDIA IA.'
-      } : null
+      rowData: rowData,
+      datos: datos,
+      reglas: reglas,
+      domainRep: domainRep,
+      ia: ia,
+      final: final,
+      isFull: true,
+      aiAttempted: true
     };
   }
 
+  function isEntryComplete(entry) {
+    if (!entry || !entry.final) return false;
+    if (entry.final.blocked || entry.final.trusted) return true;
+    if (!entry.isFull && !IS_OUTLOOK) return false;
+    if (!settings.aiEnabled || !settings.aiAutoAnalyze) return true;
+    if (entry.ia && entry.ia.estado === 'listo') return true;
+    return !!entry.aiAttempted;
+  }
+
   function resolveRowEntry(rowData, existing) {
+    // 1. Caché unificada en RAM (mismo resultado que al abrir el correo)
     const cachedDeep = findDeepForRow(rowData);
-    if (cachedDeep) {
-      const withRep = cachedDeep.domainRep
-        ? ANALYZER.combinarConReputacion(cachedDeep.reglas, cachedDeep.domainRep)
-        : cachedDeep.reglas;
-      const mergedFinal = ANALYZER.combinarConIA(withRep, cachedDeep.ia);
+    if (cachedDeep && (cachedDeep.isFull || IS_OUTLOOK)) {
+      const blockedNow = isEmailBlocked(cachedDeep.datos.email);
+      const reglas = (cachedDeep.sensitivity === settings.sensitivity &&
+        (cachedDeep.org || '') === activeOrg() &&
+        blockedNow === !!cachedDeep.reglas.blocked)
+        ? cachedDeep.reglas
+        : runHeuristics(cachedDeep.datos);
+      const final = combinedResult({ datos: cachedDeep.datos, reglas: reglas, domainRep: cachedDeep.domainRep, ia: cachedDeep.ia });
       return {
         rowData: rowData,
-        reglas: cachedDeep.reglas,
+        datos: cachedDeep.datos,
+        reglas: reglas,
+        domainRep: cachedDeep.domainRep,
         ia: cachedDeep.ia,
-        final: mergedFinal,
-        deepScanned: true,
-        isDeep: true
+        final: final,
+        isFull: !!cachedDeep.isFull,
+        aiAttempted: !!(cachedDeep.ia && cachedDeep.ia.estado && cachedDeep.ia.estado !== 'pendiente')
       };
     }
 
-    const reglas = runHeuristics(rowData);
-    if (existing && existing.ia && existing.ia.estado === 'listo') {
-      return {
-        rowData: rowData,
-        reglas: reglas,
-        ia: existing.ia,
-        final: ANALYZER.combinarConIA(reglas, existing.ia),
-        deepScanned: existing.deepScanned,
-        isDeep: existing.isDeep
-      };
-    }
-
+    // 2. Caché persistente completa v3 (sobrevive recargas, búsquedas y cambio de página)
     const persisted = findPersistedForRow(rowData);
-    const hydrated = mergePersistedVerdict(reglas, persisted);
-    if (hydrated) {
+    if (persisted) {
+      return hydrateEntryFromPersisted(rowData, persisted);
+    }
+
+    // 3. Remitente en lista negra o lista blanca: resolución inmediata sin red
+    const quickBlocked = isEmailBlocked(rowData.email);
+    const quickReglas = runHeuristics(rowData);
+    if (quickBlocked || quickReglas.blocked || quickReglas.trusted) {
       return {
         rowData: rowData,
-        reglas: reglas,
-        ia: hydrated.ia,
-        final: hydrated.final,
-        deepScanned: true,
-        isDeep: !!hydrated.ia || persisted.nivel !== 'verde'
+        datos: Object.assign({ clave: rowData.id, alertKey: rowData.id, enlaces: [], isFull: true }, rowData),
+        reglas: quickReglas,
+        domainRep: null,
+        ia: null,
+        final: quickReglas,
+        isFull: true,
+        aiAttempted: true
       };
     }
 
+    // 4. Todavía no analizado a fondo: NO fingimos veredicto parcial ni verde falso
+    if (existing && existing.isFull) {
+      existing.rowData = rowData;
+      return existing;
+    }
     return {
       rowData: rowData,
-      reglas: reglas,
-      ia: existing ? existing.ia : null,
-      final: ANALYZER.combinarConIA(reglas, existing ? existing.ia : null),
-      deepScanned: existing ? existing.deepScanned : false,
-      isDeep: existing ? existing.isDeep : false
+      datos: null,
+      reglas: quickReglas,
+      domainRep: null,
+      ia: null,
+      final: null,
+      isFull: false,
+      aiAttempted: false
     };
+  }
+
+  function findLiveRowMatching(datos) {
+    if (!datos) return null;
+    const rows = extractInboxRows();
+    const targetKeys = new Set(canonicalThreadKeys(datos));
+    const targetSig = rowSig(datos.email, datos.asunto);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const rKeys = canonicalThreadKeys(r);
+      if (rKeys.some(function (k) { return targetKeys.has(k); })) return r;
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (rowSig(r.email, r.asunto) === targetSig) return r;
+    }
+    return null;
+  }
+
+  function syncInboxRowForDatos(datos) {
+    if (!datos) return;
+    const live = findLiveRowMatching(datos);
+    if (!live) return;
+    const entry = resolveRowEntry(live, inboxCache.get(live.id));
+    inboxCache.set(live.id, entry);
+    if (settings.inboxHighlight) paintRowTag(live, entry);
+    updateInboxFab(extractInboxRows());
+  }
+
+  function syncOpenEmailFromUnified(datos, reglas, ia, domainRep) {
+    const tKeys = new Set(canonicalThreadKeys(datos));
+    const sig = rowSig(datos.email, datos.asunto);
+    cache.forEach(function (entrada) {
+      if (!entrada || !entrada.isOpenEmail || !entrada.datos) return;
+      const eKeys = canonicalThreadKeys(entrada.datos);
+      const match = eKeys.some(function (k) { return tKeys.has(k); }) ||
+        rowSig(entrada.datos.email, entrada.datos.asunto) === sig;
+      if (!match) return;
+      if (domainRep && domainRep.ok && !entrada.domainRep) {
+        entrada.domainRep = domainRep;
+        entrada.domainRepChecked = true;
+      }
+      if (ia && ia.estado === 'listo' && (!entrada.ia || entrada.ia.estado !== 'listo')) {
+        entrada.ia = ia;
+        redrawEntry(entrada);
+      }
+    });
+  }
+
+  /**
+   * MOTOR UNIFICADO ÚNICO: ejecuta exactamente el mismo análisis (cuerpo completo + enlaces +
+   * cabeceras BCC/Reply-To + señales HTML + Heurísticas + RDAP/DNS + NVIDIA NIM)
+   * tanto desde la bandeja como al abrir un correo.
+   */
+  async function analyzeRowUnified(rowData, opts) {
+    opts = opts || {};
+    const useAI = opts.useAI !== false && settings.aiEnabled && (opts.forceAI || settings.aiAutoAnalyze);
+
+    if (!opts.force) {
+      const current = resolveRowEntry(rowData, inboxCache.get(rowData.id));
+      if (isEntryComplete(current)) {
+        inboxCache.set(rowData.id, current);
+        return current;
+      }
+    }
+
+    analyzingRows.add(rowData.id);
+    if (settings.inboxHighlight && rowData.row && rowData.row.isConnected) {
+      paintRowTag(rowData, inboxCache.get(rowData.id));
+    }
+
+    try {
+      // 1. Obtener contenido completo silenciosamente (en Gmail: view=pt solo lectura, sin marcar leído)
+      let fullDatos = null;
+      if (!IS_OUTLOOK) {
+        fullDatos = await fetchGmailFullEmail(rowData);
+      }
+      if (!fullDatos) {
+        fullDatos = {
+          clave: rowData.id,
+          alertKey: rowData.threadId || rowData.id,
+          threadId: rowData.threadId || '',
+          legacyThreadId: rowData.legacyThreadId || '',
+          permthid: rowData.permthid || '',
+          lastMsgId: rowData.lastMsgId || '',
+          nombre: rowData.nombre || '',
+          email: rowData.email || '',
+          replyTo: '',
+          asunto: rowData.asunto || '',
+          cuerpo: rowData.cuerpo || '',
+          enlaces: [],
+          adjuntos: rowData.adjuntos || [],
+          htmlSignals: null,
+          isFull: IS_OUTLOOK
+        };
+      }
+
+      // 2. Heurísticas completas
+      const reglas = runHeuristics(fullDatos);
+      let domainRep = null;
+      let ia = null;
+
+      // 3. Reputación de dominio (RDAP+SPF+DMARC) + NVIDIA NIM (el MISMO analizar-ia de adentro)
+      if (!reglas.trusted && !reglas.blocked) {
+        if (useAI) {
+          const resp = await sendBG({
+            tipo: 'analizar-ia',
+            forzar: !!opts.force,
+            datos: {
+              nombre: fullDatos.nombre,
+              email: fullDatos.email,
+              replyTo: fullDatos.replyTo,
+              asunto: fullDatos.asunto,
+              cuerpo: fullDatos.cuerpo,
+              enlaces: fullDatos.enlaces,
+              adjuntos: fullDatos.adjuntos,
+              htmlSignals: fullDatos.htmlSignals || null,
+              firstTimeSender: !!reglas.firstTimeSender,
+              org: activeOrg()
+            },
+            reglas: {
+              score: reglas.score,
+              level: reglas.level,
+              reasons: reglas.reasons
+            }
+          });
+          ia = resp || { estado: 'error', error: 'Sin respuesta de IA.' };
+          if (resp && resp.domainRep && resp.domainRep.ok) {
+            domainRep = resp.domainRep;
+          }
+        } else {
+          ia = !settings.aiEnabled ? { estado: 'desactivada' } : { estado: 'manual' };
+        }
+
+        if (!domainRep) {
+          const dom = ANALYZER.dominioDeEmail(fullDatos.email);
+          if (dom && !DEFAULTS.isFreeProvider(dom)) {
+            const rep = await sendBG({ tipo: 'consultar-dominio', dominio: dom });
+            if (rep && rep.ok) domainRep = rep;
+          }
+        }
+      }
+
+      const final = combinedResult({ datos: fullDatos, reglas: reglas, domainRep: domainRep, ia: ia });
+      const entry = {
+        rowData: rowData,
+        datos: fullDatos,
+        reglas: reglas,
+        domainRep: domainRep,
+        ia: ia,
+        final: final,
+        isFull: !!fullDatos.isFull,
+        aiAttempted: true
+      };
+
+      saveDeepEntry(fullDatos, reglas, ia, domainRep);
+      if (fullDatos.isFull || reglas.blocked || reglas.trusted) {
+        rememberPersistedVerdict(fullDatos, reglas, ia, domainRep, final);
+      }
+      if (final.level === 'rojo') highRiskEmails.add(fullDatos.email);
+      if (ia && ia.estado === 'listo') recordKnownSender(fullDatos.email, final.level);
+      if (!opts.skipHistory) saveToHistory(fullDatos, final);
+
+      inboxCache.set(rowData.id, entry);
+      syncOpenEmailFromUnified(fullDatos, reglas, ia, domainRep);
+      return entry;
+    } finally {
+      analyzingRows.delete(rowData.id);
+      const live = (rowData.row && rowData.row.isConnected) ? rowData : findLiveRowMatching(rowData);
+      const latest = inboxCache.get(rowData.id);
+      if (live && settings.inboxHighlight) {
+        paintRowTag(live, latest);
+      }
+      if (!opts.skipFabUpdate) updateInboxFab(extractInboxRows());
+    }
+  }
+
+  function isNearViewport(node) {
+    if (!node || !node.isConnected) return false;
+    const r = node.getBoundingClientRect();
+    return r.height > 0 && r.bottom >= -120 && r.top <= (window.innerHeight + 260);
+  }
+
+  function ensureRowObserver() {
+    if (rowObserver || typeof IntersectionObserver !== 'function') return;
+    rowObserver = new IntersectionObserver(function (entries) {
+      let changed = false;
+      entries.forEach(function (e) {
+        const id = e.target && e.target.dataset ? e.target.dataset.spyfoxRowId : '';
+        if (!id) return;
+        if (e.isIntersecting) {
+          visibleRowIds.add(id);
+          const q = queuedRowMap.get(id);
+          if (q) { q.priority = 2; }
+          changed = true;
+        } else {
+          visibleRowIds.delete(id);
+        }
+      });
+      if (changed && !inboxScanning) {
+        tagInboxRows();
+      }
+    }, { rootMargin: '220px 0px', threshold: 0.01 });
+  }
+
+  function enqueueAutoRow(rowData, priority) {
+    if (!rowData || !rowData.id || !settings.autoScanInbox) return;
+    if (analyzingRows.has(rowData.id)) return;
+    const existing = queuedRowMap.get(rowData.id);
+    if (existing) {
+      existing.rowData = rowData;
+      if ((priority || 1) > existing.priority) existing.priority = priority || 1;
+    } else {
+      queuedRowMap.set(rowData.id, {
+        rowData: rowData,
+        priority: priority || 1,
+        addedAt: Date.now()
+      });
+    }
+    pumpAutoQueue();
+  }
+
+  function pumpAutoQueue() {
+    if (!extAlive() || inboxScanning) return;
+    // Si hay un correo abierto, damos 100% de prioridad al correo abierto
+    if (!IS_OUTLOOK && findMessageBodies().length > 0) return;
+
+    // Limpiar filas desconectadas (de páginas anteriores tras pulsar Siguiente)
+    queuedRowMap.forEach(function (item, key) {
+      if (!item.rowData || !item.rowData.row || !item.rowData.row.isConnected) {
+        queuedRowMap.delete(key);
+      }
+    });
+
+    while (activeAutoJobs < AUTO_CONCURRENCY && queuedRowMap.size > 0) {
+      // Elegir la fila con mayor prioridad (visible primero, luego en orden superior de pantalla)
+      let bestKey = null;
+      let bestItem = null;
+      queuedRowMap.forEach(function (item, key) {
+        if (analyzingRows.has(key)) return;
+        if (!bestItem || item.priority > bestItem.priority) {
+          bestKey = key;
+          bestItem = item;
+        }
+      });
+      if (!bestKey || !bestItem) break;
+      queuedRowMap.delete(bestKey);
+
+      const rowData = bestItem.rowData;
+      if (!rowData.row || !rowData.row.isConnected) continue;
+      const cur = resolveRowEntry(rowData, inboxCache.get(rowData.id));
+      if (isEntryComplete(cur)) {
+        inboxCache.set(rowData.id, cur);
+        if (settings.inboxHighlight) paintRowTag(rowData, cur);
+        continue;
+      }
+
+      activeAutoJobs++;
+      analyzeRowUnified(rowData, { useAI: true })
+        .catch(function (e) { console.debug('[SpyFox] Error en análisis automático:', e); })
+        .finally(function () {
+          activeAutoJobs = Math.max(0, activeAutoJobs - 1);
+          pumpAutoQueue();
+        });
+    }
+  }
+
+  function openPanelForInboxRow(tag, rowData, entry) {
+    if (!entry || !entry.datos || !entry.reglas) return;
+    const key = entry.datos.clave || rowData.id;
+    let panelEntry = cache.get(key);
+    if (!panelEntry) {
+      panelEntry = {
+        datos: entry.datos,
+        reglas: entry.reglas,
+        domainRep: entry.domainRep || null,
+        domainRepChecked: !!(entry.domainRep || entry.aiAttempted),
+        ia: entry.ia || null,
+        chat: [],
+        activeTab: 'resumen',
+        isOpenEmail: false,
+        rowData: rowData
+      };
+      cache.set(key, panelEntry);
+    } else {
+      panelEntry.datos = entry.datos;
+      panelEntry.reglas = entry.reglas;
+      panelEntry.domainRep = entry.domainRep || panelEntry.domainRep;
+      panelEntry.ia = entry.ia || panelEntry.ia;
+      panelEntry.rowData = rowData;
+    }
+    if (overlay && overlay.chip === tag) {
+      cerrarSuperpuesto(true);
+    } else {
+      abrirSuperpuesto(tag, panelEntry, false);
+    }
   }
 
   function sleep(ms) {
@@ -1967,16 +2737,6 @@
     return findVisibleButton(sels);
   }
 
-  function findBackToInboxButton() {
-    return findVisibleButton([
-      'div[role="button"][aria-label^="Volver a"]',
-      'div[role="button"][aria-label^="Back to"]',
-      'div[role="button"][data-tooltip^="Volver a"]',
-      'div[role="button"][data-tooltip^="Back to"]',
-      'div[role="button"][act="19"]'
-    ]);
-  }
-
   function pageSignature(rows) {
     return rows.slice(0, 3).map(function (r) { return r.email + '|' + r.asunto; }).join(';;');
   }
@@ -1989,60 +2749,6 @@
       if (now.length && pageSignature(now) !== prevSig) return now;
     }
     return extractInboxRows();
-  }
-
-  async function ensureBackInInbox(inboxHash) {
-    if (IS_OUTLOOK) return;
-    if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
-
-    const back = findBackToInboxButton();
-    if (back) realClick(back);
-
-    let deadline = Date.now() + 1400;
-    while (Date.now() < deadline) {
-      await sleep(150);
-      if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
-    }
-
-    // Respaldo infalible: volver directo al hash de la bandeja
-    if (inboxHash && location.hash !== inboxHash) {
-      location.hash = inboxHash;
-    } else {
-      history.back();
-    }
-    deadline = Date.now() + 2600;
-    while (Date.now() < deadline) {
-      await sleep(160);
-      if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
-    }
-  }
-
-  async function deepReadGmailRow(rowData, inboxHash) {
-    const cached = findDeepForRow(rowData);
-    if (cached && cached.datos && cached.datos.cuerpo) return cached.datos;
-    if (!rowData.row || !rowData.row.isConnected) return null;
-
-    // Clic real sobre el asunto de la fila para abrir el correo
-    const clickTarget = rowData.row.querySelector('span.bog, span.bqe, td.xY') || rowData.row;
-    realClick(clickTarget);
-
-    let extracted = null;
-    const deadline = Date.now() + 3400;
-    while (Date.now() < deadline) {
-      await sleep(180);
-      const bodies = findMessageBodies();
-      if (bodies.length) {
-        const lastBody = bodies[bodies.length - 1];
-        const d = extractEmailData(lastBody);
-        if (d && (d.email === rowData.email || Date.now() > deadline - 1000) && (d.cuerpo.length > 0 || d.enlaces.length > 0)) {
-          extracted = d;
-          break;
-        }
-      }
-    }
-
-    await ensureBackInInbox(inboxHash);
-    return extracted;
   }
 
   function locateRowInInbox(rowData) {
@@ -2071,14 +2777,14 @@
       const entry = resolveRowEntry(rowData, existing);
       inboxCache.set(rowData.id, entry);
       return entry;
-    });
+    }).filter(function (it) { return !!(it && it.final); });
     let rojo = 0, amarillo = 0, verde = 0;
     items.forEach(function (it) {
       if (it.final.level === 'rojo' || it.final.blocked) rojo++;
       else if (it.final.level === 'amarillo') amarillo++;
       else verde++;
     });
-    return { total: items.length, pagesScanned: 1, deep: false, rojo: rojo, amarillo: amarillo, verde: verde, motor: '', ms: 0, aiError: '', items: items };
+    return { total: items.length, pagesScanned: 1, deep: !IS_OUTLOOK, rojo: rojo, amarillo: amarillo, verde: verde, motor: '', ms: 0, aiError: '', items: items };
   }
 
   function openScanMenu(rowsCount) {
@@ -2090,16 +2796,15 @@
     menu.dataset.spyfoxTheme = resolveTheme();
 
     const head = el('div', 'spyfox-hud-top');
-    head.appendChild(el('strong', '', 'Escáner de bandeja SpyFox'));
+    head.appendChild(el('strong', '', 'Escáner profundo de bandeja'));
     const xBtn = el('button', 'spyfox-btn spyfox-btn-xs', '×');
     xBtn.type = 'button';
     xBtn.addEventListener('click', closeScanMenu);
     head.appendChild(xBtn);
     menu.appendChild(head);
 
-    // Si ya hay amenazas detectadas en esta bandeja, mostrarlas de inmediato con botón para verlas
     const liveRep = buildCurrentInboxReport();
-    const threatsNow = liveRep.items.filter(function (it) { return it.final.level === 'rojo' || it.final.blocked; });
+    const threatsNow = liveRep.items.filter(function (it) { return it.final && (it.final.level === 'rojo' || it.final.blocked); });
     if (threatsNow.length) {
       const alertBox = el('div', 'spyfox-threat-preview');
       alertBox.appendChild(el('strong', '', '⚠ ' + threatsNow.length + (threatsNow.length === 1 ? ' amenaza detectada aquí:' : ' amenazas detectadas aquí:')));
@@ -2116,53 +2821,33 @@
       menu.appendChild(alertBox);
     }
 
-    const lblMode = el('div', 'spyfox-sec-title', 'Modo de escaneo');
-    const selMode = el('select');
-    selMode.appendChild(new Option('Por páginas · Rápido (Lista + IA, 100/pág)', 'fast'));
-    selMode.appendChild(new Option('Profundo · Abre cada correo (Cuerpo + Enlaces)', 'deep'));
-    menu.appendChild(lblMode);
-    menu.appendChild(selMode);
-
-    const lblScope = el('div', 'spyfox-sec-title', 'Páginas a recorrer');
+    const lblScope = el('div', 'spyfox-sec-title', 'Alcance del análisis completo');
     const selScope = el('select');
-    const hint = el('p', 'spyfox-status-line');
-
-    function updateScopeOptions() {
-      selScope.replaceChildren();
-      if (selMode.value === 'deep') {
-        lblScope.textContent = 'Correos a abrir y analizar a fondo';
-        selScope.appendChild(new Option('Primeros 10 correos (cuerpo + enlaces)', '10'));
-        selScope.appendChild(new Option('Primeros 20 correos (cuerpo + enlaces)', '20'));
-        selScope.appendChild(new Option('Primeros 35 correos (cuerpo + enlaces)', '35'));
-        hint.textContent = 'Abre brevemente cada correo para leer enlaces ocultos y cuerpo completo (puedes detenerlo en cualquier momento).';
-      } else {
-        lblScope.textContent = 'Páginas de bandeja a recorrer';
-        selScope.appendChild(new Option('1 página (actual · ' + rowsCount + ' correos)', '1'));
-        selScope.appendChild(new Option('2 páginas (hasta ~' + (rowsCount * 2) + ' correos)', '2'));
-        selScope.appendChild(new Option('3 páginas (hasta ~' + (rowsCount * 3) + ' correos)', '3'));
-        selScope.appendChild(new Option('5 páginas (hasta ~' + (rowsCount * 5) + ' correos)', '5'));
-        hint.textContent = 'Recorre las páginas de tu bandeja sin abrir correos y analiza remitente, asunto, vista previa y adjuntos con NVIDIA IA.';
-      }
+    selScope.appendChild(new Option('Primeros 25 correos (cuerpo + enlaces + IA)', 'limit:25'));
+    selScope.appendChild(new Option('Toda esta página (' + rowsCount + ' correos)', 'pages:1'));
+    if (!IS_OUTLOOK) {
+      selScope.appendChild(new Option('2 páginas completas (hasta ~' + (rowsCount * 2) + ' correos)', 'pages:2'));
+      selScope.appendChild(new Option('3 páginas completas (hasta ~' + (rowsCount * 3) + ' correos)', 'pages:3'));
     }
-    selMode.addEventListener('change', updateScopeOptions);
-    updateScopeOptions();
+    const hint = el('p', 'spyfox-status-line',
+      IS_OUTLOOK
+        ? 'Analiza los correos de tu bandeja con Heurísticas + NVIDIA IA y reutiliza los ya verificados.'
+        : 'Lee cuerpo, enlaces reales, BCC y reputación en segundo plano sin abrir correos ni marcarlos como leídos. Los ya verificados se reutilizan al instante.');
 
     menu.appendChild(lblScope);
     menu.appendChild(selScope);
     menu.appendChild(hint);
 
-    const startBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Iniciar escaneo con IA');
+    const startBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Iniciar escaneo completo');
     startBtn.type = 'button';
     startBtn.addEventListener('click', function () {
-      const deep = selMode.value === 'deep';
-      const val = parseInt(selScope.value, 10) || 1;
+      const raw = selScope.value;
       closeScanMenu();
-      scanEntireInbox({
-        useAI: true,
-        pages: deep ? 1 : val,
-        deep: deep,
-        maxDeep: deep ? val : 20
-      });
+      if (raw.startsWith('limit:')) {
+        scanEntireInbox({ useAI: true, pages: 1, deep: true, maxEmails: parseInt(raw.slice(6), 10) || 25 });
+      } else {
+        scanEntireInbox({ useAI: true, pages: parseInt(raw.slice(6), 10) || 1, deep: true, maxEmails: 0 });
+      }
     });
     menu.appendChild(startBtn);
     document.body.appendChild(menu);
@@ -2193,6 +2878,9 @@
       const adjuntos = [];
       let checkbox = null;
       let threadId = '';
+      let legacyThreadId = '';
+      let permthid = '';
+      let lastMsgId = '';
 
       if (IS_OUTLOOK) {
         senderEl = row.querySelector('span[title*="@"]') || row.querySelector('[aria-label*="@"]');
@@ -2210,7 +2898,6 @@
         cuerpo = texts.slice(1, 3).join(' ');
         checkbox = row.querySelector('[role="checkbox"]');
       } else {
-        // Gmail guarda copias ocultas del remitente en la fila: elegimos el span[email] REALMENTE visible
         const candidates = Array.from(row.querySelectorAll('td.yX span[email], .yW span[email], span.zF[email], span.yP[email], span[email]'));
         const seenEmails = new Set();
         candidates.forEach(function (s) {
@@ -2225,7 +2912,6 @@
           return r.width > 0 && r.height > 0 && getComputedStyle(s).display !== 'none';
         }) || candidates[0] || null;
 
-        // Anclamos la etiqueta al contenedor visible de remitentes (.yW) para que nunca quede oculta
         const yw = row.querySelector('td.yX .yW, .yW');
         badgeAnchor = (yw && yw.getBoundingClientRect().width > 0) ? yw : (senderEl ? senderEl.parentNode : null);
 
@@ -2242,19 +2928,31 @@
           if (t && /\.[a-z0-9]{2,6}$/i.test(t)) adjuntos.push({ nombre: t });
         });
         checkbox = row.querySelector('div[role="checkbox"]');
-        const thNode = row.matches('[data-legacy-thread-id], [data-thread-id]')
+
+        const legNode = row.matches('[data-legacy-thread-id]') ? row : row.querySelector('[data-legacy-thread-id]');
+        if (legNode) legacyThreadId = (legNode.getAttribute('data-legacy-thread-id') || '').trim();
+
+        const permNode = row.matches('[data-thread-id]') ? row : row.querySelector('[data-thread-id]');
+        if (permNode) permthid = (permNode.getAttribute('data-thread-id') || '').trim().replace(/^#/, '');
+
+        const msgNode = row.matches('[data-legacy-last-message-id], [data-last-message-id]')
           ? row
-          : row.querySelector('[data-legacy-thread-id], [data-thread-id]');
-        if (thNode) {
-          threadId = thNode.getAttribute('data-legacy-thread-id') || thNode.getAttribute('data-thread-id') || '';
+          : row.querySelector('[data-legacy-last-message-id], [data-last-message-id]');
+        if (msgNode) {
+          lastMsgId = (msgNode.getAttribute('data-legacy-last-message-id') || msgNode.getAttribute('data-last-message-id') || '').trim();
         }
+        threadId = legacyThreadId || permthid || '';
       }
 
       if (!email || !senderEl) return;
       const id = row.getAttribute('data-convid') || threadId || row.id || ('row_' + hashStr(email + '|' + normalizeSubject(asunto) + '|' + idx));
+      row.dataset.spyfoxRowId = id;
       out.push({
         id: id,
         threadId: threadId,
+        legacyThreadId: legacyThreadId,
+        permthid: permthid,
+        lastMsgId: lastMsgId,
         row: row,
         senderEl: senderEl,
         senderEmails: senderEmails,
@@ -2275,9 +2973,13 @@
     const senderEl = rowData.senderEl;
     const anchor = rowData.badgeAnchor || (senderEl && senderEl.parentNode);
     if (!row || !anchor) return;
+
     const res = entry ? entry.final : null;
     const blocked = isEmailBlocked(rowData.email) || (res && res.blocked);
-    const level = blocked ? 'bloqueado' : (res ? res.level : '');
+    const trusted = !blocked && !!(res && res.trusted);
+    const complete = isEntryComplete(entry);
+    const isPending = !blocked && !trusted && !complete && (analyzingRows.has(rowData.id) || queuedRowMap.has(rowData.id));
+    const level = blocked ? 'bloqueado' : trusted ? 'confiado' : (complete && res ? res.level : '');
     const score = res ? res.score : 0;
 
     row.classList.toggle('spyfox-row-dimmed', blocked || level === 'rojo');
@@ -2285,45 +2987,77 @@
 
     let cls = '';
     let txt = '';
+    let isSpin = false;
+    let tip = '';
+
     if (blocked) {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-blocked';
       txt = 'Bloqueado';
+      tip = 'Remitente bloqueado en SpyFox (clic para ver detalle)';
+    } else if (trusted) {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-trusted';
+      txt = '✓ Confiable';
+      tip = 'Remitente en tu lista blanca (clic para ver detalle)';
+    } else if (isPending) {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-pending';
+      txt = 'Analizando…';
+      isSpin = true;
+      tip = 'Leyendo cuerpo, enlaces y verificando con NVIDIA IA…';
     } else if (level === 'rojo') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-danger';
       txt = score ? ('Phishing · ' + score) : 'Phishing';
+      tip = 'Alto riesgo verificado (clic para abrir panel completo sin entrar al correo)';
     } else if (level === 'amarillo') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-warn';
-      txt = 'Revisar · ' + score;
-    } else if (entry && level === 'verde' && (entry.isDeep || (entry.ia && entry.ia.estado === 'listo'))) {
+      txt = 'Precaución · ' + score;
+      tip = 'Precaución verificada (clic para abrir panel completo)';
+    } else if (level === 'verde') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-safe';
       txt = '✓ Seguro';
+      tip = 'Correo verificado completamente (clic para abrir panel)';
     }
 
     if (txt) {
+      const sig = cls + '|' + txt + '|' + (isSpin ? '1' : '0');
       if (!tag) {
-        tag = el('span', cls, txt);
-        tag.title = entry && (entry.isDeep || (entry.ia && entry.ia.estado === 'listo'))
-          ? 'SpyFox: verificado con Heurísticas + IA (clic para ver reporte)'
-          : 'SpyFox: verificado con Heurísticas 2.5 (clic para ver reporte)';
+        tag = el('span', cls);
+        tag.dataset.spyfoxRowId = rowData.id;
+        tag.addEventListener('mousedown', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        });
         tag.addEventListener('click', function (ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          openInboxReportModal(lastInboxReport || buildCurrentInboxReport());
+          const liveId = tag.dataset.spyfoxRowId;
+          const liveEntry = inboxCache.get(liveId);
+          if (liveEntry && isEntryComplete(liveEntry) && liveEntry.datos) {
+            openPanelForInboxRow(tag, liveEntry.rowData || rowData, liveEntry);
+          } else {
+            const targetRow = (liveEntry && liveEntry.rowData) || extractInboxRows().find(function (r) { return r.id === liveId; }) || rowData;
+            enqueueAutoRow(targetRow, 5);
+            showToast('Priorizando análisis completo de este correo…');
+          }
         });
         if (!IS_OUTLOOK && anchor.classList && anchor.classList.contains('yW')) {
           anchor.insertBefore(tag, anchor.firstChild);
         } else {
           senderEl.parentNode.insertBefore(tag, senderEl);
         }
-      } else {
-        if (tag.textContent !== txt || tag.className !== cls) {
-          tag.className = cls;
+      }
+      tag.dataset.spyfoxRowId = rowData.id;
+      tag.title = tip;
+      if (tag.dataset.spyfoxTagSig !== sig) {
+        tag.dataset.spyfoxTagSig = sig;
+        tag.className = cls;
+        if (isSpin) {
+          tag.replaceChildren(el('span', 'spyfox-spinner spyfox-spinner-xs'), document.createTextNode(txt));
+        } else {
           tag.textContent = txt;
         }
-        // Si Gmail movió el DOM y la etiqueta quedó en un nodo oculto, reubicarla en el contenedor visible
-        if (!IS_OUTLOOK && anchor.classList && anchor.classList.contains('yW') && tag.parentNode !== anchor) {
-          anchor.insertBefore(tag, anchor.firstChild);
-        }
+      }
+      if (!IS_OUTLOOK && anchor.classList && anchor.classList.contains('yW') && tag.parentNode !== anchor) {
+        anchor.insertBefore(tag, anchor.firstChild);
       }
     } else if (tag) {
       tag.remove();
@@ -2353,9 +3087,11 @@
     fab.disabled = inboxScanning;
 
     let threats = 0;
+    let verifiedCount = 0;
     rows.forEach(function (r) {
       const e = inboxCache.get(r.id);
-      if (isEmailBlocked(r.email) || (e && e.final.level === 'rojo')) threats++;
+      if (isEmailBlocked(r.email) || (e && e.final && e.final.level === 'rojo')) threats++;
+      if (e && isEntryComplete(e)) verifiedCount++;
     });
 
     const logo = document.createElement('img');
@@ -2363,11 +3099,16 @@
     logo.alt = 'SpyFox';
 
     if (inboxScanning) {
-      fab.replaceChildren(el('span', 'spyfox-spinner'), el('span', '', 'Escaneando ' + rows.length + ' correos con IA…'));
+      fab.replaceChildren(el('span', 'spyfox-spinner'), el('span', '', 'Escaneando correos a fondo…'));
+    } else if (activeAutoJobs > 0) {
+      const label = el('span', '', 'Verificando bandeja (' + verifiedCount + '/' + rows.length + ')');
+      const badge = el('span', 'spyfox-fab-badge' + (threats > 0 ? ' is-danger' : ''),
+        threats > 0 ? (threats + (threats === 1 ? ' amenaza' : ' amenazas')) : 'IA');
+      fab.replaceChildren(el('span', 'spyfox-spinner'), label, badge);
     } else {
       const label = el('span', '', 'Escanear bandeja (' + rows.length + ')');
       const badge = el('span', 'spyfox-fab-badge' + (threats > 0 ? ' is-danger' : ''),
-        threats > 0 ? (threats + (threats === 1 ? ' amenaza' : ' amenazas')) : 'IA');
+        threats > 0 ? (threats + (threats === 1 ? ' amenaza' : ' amenazas')) : (verifiedCount > 0 ? (verifiedCount + ' ✓') : 'IA'));
       if (threats > 0) {
         badge.title = 'Clic para ver inmediatamente cuál es la amenaza';
         badge.addEventListener('click', function (ev) {
@@ -2384,19 +3125,33 @@
   function tagInboxRows() {
     const rows = extractInboxRows();
     updateInboxFab(rows);
+    if (!rows.length) return;
     if (!settings.inboxHighlight && !settings.autoScanInbox) return;
 
+    ensureRowObserver();
+    const hasOpenBody = !IS_OUTLOOK && findMessageBodies().length > 0;
+
     rows.forEach(function (rowData) {
-      let entry = inboxCache.get(rowData.id);
-      if (settings.autoScanInbox || findDeepForRow(rowData) || findPersistedForRow(rowData)) {
-        entry = resolveRowEntry(rowData, entry);
-        inboxCache.set(rowData.id, entry);
-      } else if (entry) {
-        entry.rowData = rowData;
+      if (rowObserver && rowData.row.dataset.spyfoxObserved !== '1') {
+        rowData.row.dataset.spyfoxObserved = '1';
+        rowObserver.observe(rowData.row);
       }
-      if (entry && entry.final.level === 'rojo') highRiskEmails.add(rowData.email);
+
+      let entry = inboxCache.get(rowData.id);
+      entry = resolveRowEntry(rowData, entry);
+      inboxCache.set(rowData.id, entry);
+
+      if (entry.final && entry.final.level === 'rojo') highRiskEmails.add(rowData.email);
+
+      const complete = isEntryComplete(entry);
+      const visible = visibleRowIds.has(rowData.id) || isNearViewport(rowData.row);
+      if (!complete && visible && settings.autoScanInbox && !inboxScanning && !hasOpenBody) {
+        enqueueAutoRow(rowData, 2);
+      }
       if (settings.inboxHighlight) paintRowTag(rowData, entry);
     });
+
+    if (!inboxScanning && !hasOpenBody) pumpAutoQueue();
   }
 
   function selectRowsInInbox(items) {
@@ -2434,7 +3189,7 @@
       report.rojo > 0 ? (report.rojo + (report.rojo === 1 ? ' AMENAZA DETECTADA' : ' AMENAZAS DETECTADAS')) : 'ESCANEO COMPLETADO'));
     main.appendChild(el('div', 'spyfox-titulo', 'Escaneo de bandeja (' + report.total + ' correos · ' + (report.pagesScanned || 1) + (report.pagesScanned > 1 ? ' págs.)' : ' pág.)')));
     main.appendChild(el('div', 'spyfox-cab-sub',
-      (report.deep ? 'Escaneo profundo (cuerpo + enlaces)' : 'Escaneo rápido (lista + vista previa)') +
+      (report.deep ? 'Análisis unificado (cuerpo, enlaces, RDAP + IA)' : 'Análisis de bandeja (Heurísticas + IA)') +
       (report.motor ? (' · ' + report.motor + ' (' + (report.ms / 1000).toFixed(1) + 's)') : '')));
     cab.appendChild(main);
 
@@ -2523,7 +3278,7 @@
           blkBtn.addEventListener('click', function () {
             blkBtn.disabled = true;
             blkBtn.textContent = 'Bloqueado ✓';
-            blockSenderOrDomain({ datos: Object.assign({ clave: it.rowData.id }, it.rowData), reglas: it.reglas, ia: it.ia }, false);
+            blockSenderOrDomain({ datos: it.datos || Object.assign({ clave: it.rowData.id }, it.rowData), reglas: it.reglas, domainRep: it.domainRep || null, ia: it.ia }, false);
           });
           acts.appendChild(blkBtn);
         }
@@ -2566,21 +3321,11 @@
       row.appendChild(spamAll);
     }
 
-    if (!report.deep) {
-      const deepBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Escaneo profundo (20 correos)');
-      deepBtn.type = 'button';
-      deepBtn.addEventListener('click', function () {
-        cerrarModal(false);
-        scanEntireInbox({ useAI: true, pages: 1, deep: true, maxDeep: 20 });
-      });
-      row.appendChild(deepBtn);
-    }
-
     const rescan = el('button', 'spyfox-btn', 'Re-escanear');
     rescan.type = 'button';
     rescan.addEventListener('click', function () {
       cerrarModal(false);
-      scanEntireInbox({ useAI: true, pages: report.pagesScanned || 1, deep: !!report.deep });
+      scanEntireInbox({ useAI: true, pages: report.pagesScanned || 1, deep: true, force: true });
     });
     row.appendChild(rescan);
 
@@ -2597,12 +3342,11 @@
   }
 
   async function scanEntireInbox(opts) {
-    if (typeof opts === 'boolean') opts = { useAI: opts, pages: 1, deep: false };
+    if (typeof opts === 'boolean') opts = { useAI: opts, pages: 1, deep: true };
     opts = opts || {};
     const useAI = opts.useAI !== false;
-    const deep = !!opts.deep;
-    const targetPages = deep ? 1 : Math.max(1, Math.min(5, parseInt(opts.pages, 10) || 1));
-    const maxDeepEmails = Math.max(5, Math.min(35, parseInt(opts.maxDeep, 10) || 20));
+    const targetPages = Math.max(1, Math.min(3, parseInt(opts.pages, 10) || 1));
+    const maxEmails = parseInt(opts.maxEmails || (opts.deep && opts.maxDeep ? opts.maxDeep : 0), 10) || 0;
 
     if (inboxScanning) return { ok: false, error: 'Ya hay un escaneo en curso.' };
     if (!IS_OUTLOOK && findMessageBodies().length > 0) {
@@ -2617,189 +3361,123 @@
 
     inboxScanning = true;
     cancelInboxScan = false;
+    queuedRowMap.clear();
     closeScanMenu();
     cerrarSuperpuesto(false);
     cerrarModal(false);
     const fab = document.getElementById('spyfox-inbox-fab');
     if (fab) fab.style.display = 'none';
 
-    const inboxHash = location.hash;
-    const allItems = [];
+    const collectedRows = [];
     const seenRowKeys = new Set();
     let pagesScanned = 0;
     let navigatedPages = 0;
+    const inicioTotal = Date.now();
 
     try {
-      if (deep) {
-        // MODO PROFUNDO: abre uno a uno los primeros N correos de la bandeja y vuelve siempre al mismo hash
-        pagesScanned = 1;
-        const totalTarget = Math.min(initialRows.length, maxDeepEmails);
-        for (let i = 0; i < totalTarget; i++) {
-          if (cancelInboxScan) break;
-          await ensureBackInInbox(inboxHash);
-          const liveRows = extractInboxRows();
-          const rowData = liveRows[i];
-          if (!rowData) break;
-          const sig = rowSig(rowData.email, rowData.asunto);
-          if (seenRowKeys.has(sig)) continue;
-          seenRowKeys.add(sig);
+      // 1. Recopilar filas de 1..targetPages sin abrir correos individuales
+      for (let page = 1; page <= targetPages; page++) {
+        if (cancelInboxScan) break;
+        const pageRows = extractInboxRows();
+        if (!pageRows.length) break;
+        pagesScanned = page;
 
-          updateScanHud(
-            'Escaneo profundo (' + (i + 1) + '/' + totalTarget + ')',
-            'Leyendo cuerpo y enlaces: ' + (rowData.asunto || rowData.email),
-            ((i + 1) / totalTarget) * 75
-          );
+        updateScanHud(
+          'Leyendo lista (pág. ' + page + '/' + targetPages + ')',
+          'Detectados ' + (collectedRows.length + pageRows.length) + ' correos…',
+          (page / targetPages) * 15
+        );
 
-          let fullData = null;
-          if (!isEmailBlocked(rowData.email)) {
-            fullData = await deepReadGmailRow(rowData, inboxHash);
-          }
-          const merged = fullData ? {
-            id: rowData.id,
-            threadId: fullData.threadId || rowData.threadId || '',
-            row: rowData.row,
-            senderEl: rowData.senderEl,
-            senderEmails: rowData.senderEmails || [fullData.email || rowData.email],
-            checkbox: rowData.checkbox,
-            email: fullData.email || rowData.email,
-            nombre: fullData.nombre || rowData.nombre,
-            replyTo: fullData.replyTo || '',
-            asunto: fullData.asunto || rowData.asunto,
-            cuerpo: fullData.cuerpo || rowData.cuerpo,
-            enlaces: fullData.enlaces || [],
-            adjuntos: (fullData.adjuntos && fullData.adjuntos.length) ? fullData.adjuntos : rowData.adjuntos,
-            htmlSignals: fullData.htmlSignals || null,
-            profundo: true
-          } : Object.assign({ profundo: false, enlaces: [] }, rowData);
-
-          const reglas = runHeuristics(merged);
-          const entry = { rowData: merged, reglas: reglas, ia: null, final: reglas, deepScanned: true, isDeep: !!fullData };
-          inboxCache.set(merged.id, entry);
-          if (fullData) saveDeepEntry(merged, reglas, null, null);
-          allItems.push(entry);
+        for (let i = 0; i < pageRows.length; i++) {
+          const r = pageRows[i];
+          const dedupKey = r.threadId || r.id || rowSig(r.email, r.asunto);
+          if (seenRowKeys.has(dedupKey)) continue;
+          seenRowKeys.add(dedupKey);
+          collectedRows.push(r);
+          if (maxEmails > 0 && collectedRows.length >= maxEmails) break;
         }
-        await ensureBackInInbox(inboxHash);
-      } else {
-        // MODO POR PÁGINAS (RÁPIDO): recorre 1..N páginas completas sin abrir correos individuales
-        for (let page = 1; page <= targetPages; page++) {
-          if (cancelInboxScan) break;
-          const pageRows = extractInboxRows();
-          if (!pageRows.length) break;
-          pagesScanned = page;
+        if (maxEmails > 0 && collectedRows.length >= maxEmails) break;
 
-          updateScanHud(
-            'Escaneando página ' + page + ' de ' + targetPages,
-            'Leyendo ' + pageRows.length + ' correos (' + (allItems.length + pageRows.length) + ' acumulados)…',
-            (page / targetPages) * 55
-          );
-
-          pageRows.forEach(function (rowData) {
-            const dedupKey = 'p' + page + ':' + rowData.id;
-            if (seenRowKeys.has(dedupKey)) return;
-            seenRowKeys.add(dedupKey);
-            const cachedDeep = findDeepForRow(rowData);
-            const dataToUse = cachedDeep ? Object.assign({}, rowData, {
-              cuerpo: cachedDeep.datos.cuerpo,
-              enlaces: cachedDeep.datos.enlaces,
-              replyTo: cachedDeep.datos.replyTo,
-              adjuntos: cachedDeep.datos.adjuntos,
-              htmlSignals: cachedDeep.datos.htmlSignals || null,
-              profundo: true
-            }) : rowData;
-            const reglas = runHeuristics(dataToUse);
-            const entry = {
-              rowData: dataToUse,
-              reglas: reglas,
-              ia: cachedDeep ? cachedDeep.ia : null,
-              final: ANALYZER.combinarConIA(reglas, cachedDeep ? cachedDeep.ia : null),
-              deepScanned: true,
-              isDeep: !!cachedDeep
-            };
-            inboxCache.set(rowData.id, entry);
-            allItems.push(entry);
-          });
-
-          if (page < targetPages && !cancelInboxScan) {
-            if (IS_OUTLOOK) {
-              const scroller = document.querySelector('[role="listbox"]');
-              if (scroller) {
-                scroller.scrollTop += scroller.clientHeight * 0.9;
-                await sleep(700);
-              } else break;
-            } else {
-              const nextBtn = findPaginationButton('next');
-              if (!nextBtn) break;
-              const prevSig = pageSignature(pageRows);
-              realClick(nextBtn);
-              const nextRows = await waitForRowsChange(prevSig, 5000);
-              if (pageSignature(nextRows) === prevSig) break;
-              navigatedPages++;
-            }
-          }
-        }
-
-        if (!IS_OUTLOOK && navigatedPages > 0) {
-          updateScanHud('Regresando a página 1…', 'Preparando análisis con NVIDIA NIM…', 72);
-          for (let k = 0; k < navigatedPages; k++) {
-            const prevBtn = findPaginationButton('prev');
-            if (!prevBtn) break;
-            const curr = extractInboxRows();
-            const prevSig = pageSignature(curr);
-            realClick(prevBtn);
-            await waitForRowsChange(prevSig, 3500);
+        if (page < targetPages && !cancelInboxScan) {
+          if (IS_OUTLOOK) {
+            const scroller = document.querySelector('[role="listbox"]');
+            if (scroller) {
+              scroller.scrollTop += scroller.clientHeight * 0.9;
+              await sleep(700);
+            } else break;
+          } else {
+            const nextBtn = findPaginationButton('next');
+            if (!nextBtn) break;
+            const prevSig = pageSignature(pageRows);
+            realClick(nextBtn);
+            const nextRows = await waitForRowsChange(prevSig, 5000);
+            if (pageSignature(nextRows) === prevSig) break;
+            navigatedPages++;
           }
         }
       }
 
+      if (!IS_OUTLOOK && navigatedPages > 0) {
+        updateScanHud('Regresando a página 1…', 'Iniciando análisis completo en segundo plano…', 18);
+        for (let k = 0; k < navigatedPages; k++) {
+          const prevBtn = findPaginationButton('prev');
+          if (!prevBtn) break;
+          const curr = extractInboxRows();
+          const prevSig = pageSignature(curr);
+          realClick(prevBtn);
+          await waitForRowsChange(prevSig, 3500);
+        }
+      }
+
+      // 2. Ejecutar el MISMO motor unificado (cuerpo + enlaces + BCC + RDAP + NVIDIA IA) en paralelo controlado
+      const allItems = new Array(collectedRows.length);
+      let completed = 0;
+      let cursor = 0;
       let motor = '';
-      let ms = 0;
       let aiError = '';
 
-      if (useAI && settings.aiEnabled && allItems.length) {
-        allItems.forEach(function (it, idx) { it.scanId = 's_' + idx; });
-        const paraIA = allItems.filter(function (it) { return !it.reglas.trusted && !it.ia; }).map(function (it) {
-          return {
-            id: it.scanId,
-            nombre: it.rowData.nombre,
-            email: it.rowData.email,
-            replyTo: it.rowData.replyTo || '',
-            asunto: it.rowData.asunto,
-            cuerpo: it.rowData.cuerpo,
-            enlaces: it.rowData.enlaces || [],
-            adjuntos: it.rowData.adjuntos || [],
-            profundo: !!it.isDeep,
-            scoreHeuristico: it.reglas.score,
-            senales: it.reglas.reasons.map(function (r) { return r.texto; })
-          };
-        });
-        if (paraIA.length) {
-          updateScanHud('Analizando con NVIDIA NIM…', 'Evaluando ' + paraIA.length + ' correos con IA en la nube…', 86);
-          const resp = await sendBG({ tipo: 'analizar-lote-ia', correos: paraIA });
-          if (resp && resp.ok) {
-            motor = resp.motor || 'NVIDIA NIM';
-            ms = resp.ms || 0;
-            if (resp.warning) aiError = resp.warning;
-            const mapa = resp.resultados || {};
-            allItems.forEach(function (it) {
-              if (mapa[it.scanId]) {
-                it.ia = mapa[it.scanId];
-                it.final = ANALYZER.combinarConIA(it.reglas, it.ia);
-                saveDeepEntry(it.rowData, it.reglas, it.ia, null);
-                rememberPersistedVerdict(it.rowData, it.final);
-              }
-            });
-          } else {
-            aiError = (resp && resp.error) || 'No se pudo contactar a NVIDIA NIM';
+      async function worker() {
+        while (cursor < collectedRows.length && !cancelInboxScan) {
+          const idx = cursor++;
+          const rowData = collectedRows[idx];
+          const entry = await analyzeRowUnified(rowData, {
+            useAI: useAI,
+            forceAI: useAI,
+            force: !!opts.force,
+            skipHistory: true,
+            skipFabUpdate: true
+          });
+          allItems[idx] = entry;
+          if (entry && entry.ia) {
+            if (entry.ia.motor && !motor) motor = entry.ia.motor;
+            if ((entry.ia.estado === 'error' || entry.ia.estado === 'sin-clave') && !aiError) {
+              aiError = entry.ia.error || '';
+            }
           }
+          completed++;
+          updateScanHud(
+            'Análisis completo (' + completed + '/' + collectedRows.length + ')',
+            (rowData.asunto || rowData.email),
+            18 + (completed / Math.max(1, collectedRows.length)) * 80
+          );
         }
       }
 
-      // Re-vincular TODAS las filas vivas (por id exacto primero, y luego por cola FIFO por firma sin sobrescribir duplicados)
+      const poolSize = Math.min(BULK_CONCURRENCY, Math.max(1, collectedRows.length));
+      const workers = [];
+      for (let w = 0; w < poolSize; w++) workers.push(worker());
+      await Promise.all(workers);
+
+      const finalItems = allItems.filter(Boolean);
+
+      // 3. Re-vincular filas vivas en pantalla y contabilizar resultados de forma 100% consistente
       const liveNow = extractInboxRows();
       const liveById = new Map();
+      const liveByThread = new Map();
       const liveQueuesBySig = new Map();
       liveNow.forEach(function (r) {
         liveById.set(r.id, r);
+        canonicalThreadKeys(r).forEach(function (k) { liveByThread.set(k, r); });
         const s = rowSig(r.email, r.asunto);
         if (!liveQueuesBySig.has(s)) liveQueuesBySig.set(s, []);
         liveQueuesBySig.get(s).push(r);
@@ -2808,11 +3486,18 @@
 
       let rojo = 0, amarillo = 0, verde = 0;
       const historyBatch = [];
-      allItems.forEach(function (it) {
+      finalItems.forEach(function (it) {
         let live = null;
         if (liveById.has(it.rowData.id) && !usedLiveIds.has(it.rowData.id)) {
           live = liveById.get(it.rowData.id);
         } else {
+          const tKeys = canonicalThreadKeys(it.rowData);
+          for (let k = 0; k < tKeys.length; k++) {
+            const candidate = liveByThread.get(tKeys[k]);
+            if (candidate && !usedLiveIds.has(candidate.id)) { live = candidate; break; }
+          }
+        }
+        if (!live) {
           const q = liveQueuesBySig.get(rowSig(it.rowData.email, it.rowData.asunto));
           if (q) {
             while (q.length && usedLiveIds.has(q[0].id)) q.shift();
@@ -2826,28 +3511,28 @@
           it.rowData.badgeAnchor = live.badgeAnchor;
           it.rowData.checkbox = live.checkbox;
           inboxCache.set(live.id, it);
+          if (settings.inboxHighlight) paintRowTag(live, it);
         }
+
         if (it.final.level === 'rojo' || it.final.blocked) rojo++;
         else if (it.final.level === 'amarillo') amarillo++;
         else verde++;
 
-        if (live) paintRowTag(live, it);
-        rememberPersistedVerdict(it.rowData, it.final);
-        historyBatch.push({ datos: Object.assign({ clave: it.rowData.id }, it.rowData), res: it.final });
+        historyBatch.push({ datos: it.datos || it.rowData, res: it.final });
       });
       saveBatchToHistory(historyBatch);
 
       const report = {
-        total: allItems.length,
+        total: finalItems.length,
         pagesScanned: pagesScanned,
-        deep: deep,
+        deep: !IS_OUTLOOK,
         rojo: rojo,
         amarillo: amarillo,
         verde: verde,
         motor: motor,
-        ms: ms,
+        ms: Date.now() - inicioTotal,
         aiError: aiError,
-        items: allItems
+        items: finalItems
       };
       lastInboxReport = report;
       openInboxReportModal(report);
@@ -2856,12 +3541,12 @@
         ok: true,
         total: report.total,
         pagesScanned: pagesScanned,
-        deep: deep,
+        deep: report.deep,
         rojo: rojo,
         amarillo: amarillo,
         verde: verde,
         motor: motor,
-        ms: ms,
+        ms: report.ms,
         aiError: aiError
       };
     } finally {
@@ -2876,6 +3561,11 @@
 
   // ===== Historial y estadísticas ==========================================
 
+  function historyKeyFor(datos) {
+    if (!datos) return '';
+    return datos.legacyThreadId || datos.permthid || datos.threadId || rowSig(datos.email, datos.asunto) || datos.clave || '';
+  }
+
   function saveBatchToHistory(entries) {
     if (!Array.isArray(entries) || !entries.length) return Promise.resolve();
     return enqueue(async function () {
@@ -2889,19 +3579,21 @@
       entries.forEach(function (pair) {
         const datos = pair.datos;
         const res = pair.res;
+        const hKey = historyKeyFor(datos);
+        if (!hKey) return;
         const isThreat = res.level !== 'verde';
-        if (!seenMap.has(datos.clave)) {
+        if (!seenMap.has(hKey)) {
           stats.analyzed++;
           if (isThreat) stats.threats++;
         } else {
-          const prevLevel = seenMap.get(datos.clave);
+          const prevLevel = seenMap.get(hKey);
           if ((prevLevel !== 'verde') !== isThreat) {
             stats.threats = Math.max(0, stats.threats + (isThreat ? 1 : -1));
           }
         }
-        seenMap.set(datos.clave, res.level);
-        histMap.set(datos.clave, {
-          clave: datos.clave,
+        seenMap.set(hKey, res.level);
+        histMap.set(hKey, {
+          clave: hKey,
           nombre: datos.nombre,
           email: datos.email,
           asunto: datos.asunto,
@@ -2933,6 +3625,14 @@
 
   // ===== Escaneo y ciclo de vida ===========================================
 
+  function findUnifiedForOpenEmail(datos) {
+    const deep = findDeepForRow(datos);
+    if (deep) return deep;
+    const persisted = findPersistedForRow(datos);
+    if (persisted) return hydrateEntryFromPersisted(datos, persisted);
+    return null;
+  }
+
   function processBody(bodyEl) {
     if (!bodyEl.isConnected || !bodyEl.parentNode || inboxScanning) return;
 
@@ -2950,27 +3650,68 @@
     }
 
     let entrada = cache.get(datos.clave);
+    let reusedComplete = false;
+
     if (!entrada) {
-      const reglas = runHeuristics(datos);
-      entrada = { datos: datos, reglas: reglas, ia: null, chat: [], activeTab: 'resumen' };
-      cache.set(datos.clave, entrada);
-      saveDeepEntry(datos, reglas, null, null);
-      if (reglas.level === 'rojo') {
-        highRiskEmails.add(datos.email);
-        rememberPersistedVerdict(datos, reglas);
+      // Buscar si ya fue analizado a fondo desde la bandeja (UNA SOLA FUENTE DE VERDAD)
+      const unified = findUnifiedForOpenEmail(datos);
+      if (unified && unified.datos) {
+        if (!datos.replyTo && unified.datos.replyTo) datos.replyTo = unified.datos.replyTo;
+        if (datos.htmlSignals && unified.datos.htmlSignals) {
+          if (!datos.htmlSignals.isBcc && unified.datos.htmlSignals.isBcc) {
+            datos.htmlSignals.isBcc = true;
+            datos.htmlSignals.bccText = unified.datos.htmlSignals.bccText || '';
+          }
+        }
       }
-      saveToHistory(datos, reglas);
+
+      const reglas = runHeuristics(datos);
+      const canReuse = !!(
+        unified &&
+        unified.isFull &&
+        unified.reglas &&
+        unified.datos &&
+        unified.datos.email === datos.email &&
+        unified.reglas.score === reglas.score &&
+        (!datos.htmlSignals || !datos.htmlSignals.authFailed || (unified.datos.htmlSignals && unified.datos.htmlSignals.authFailed))
+      );
+
+      const reusedRep = canReuse && unified.domainRep ? unified.domainRep : null;
+      const reusedIA = canReuse && unified.ia && unified.ia.estado === 'listo' ? unified.ia : null;
+      reusedComplete = !!(canReuse && (reusedIA || !settings.aiEnabled || !settings.aiAutoAnalyze || reglas.trusted || reglas.blocked));
+
+      entrada = {
+        datos: datos,
+        reglas: reglas,
+        domainRep: reusedRep,
+        domainRepChecked: !!reusedRep,
+        ia: reusedIA,
+        chat: [],
+        activeTab: 'resumen',
+        isOpenEmail: true
+      };
+      cache.set(datos.clave, entrada);
+
+      const currentRes = combinedResult(entrada);
+      saveDeepEntry(datos, reglas, entrada.ia, entrada.domainRep);
+      if (reusedComplete || reglas.level === 'rojo' || reglas.blocked || reglas.trusted) {
+        rememberPersistedVerdict(datos, reglas, entrada.ia, entrada.domainRep, currentRes);
+      }
+      if (currentRes.level === 'rojo') highRiskEmails.add(datos.email);
+      if (!reusedComplete) saveToHistory(datos, currentRes);
     } else {
       entrada.datos.container = datos.container;
       entrada.datos.anchor = datos.anchor;
+      entrada.isOpenEmail = true;
+      reusedComplete = !!(entrada.ia && entrada.ia.estado === 'listo');
     }
 
     activeEmailKey = datos.clave;
     bodyEl.dataset.spyfoxDone = '1';
     bodyEl.dataset.spyfoxClave = datos.clave;
     placeChip(bodyEl, entrada);
-    requestDomainRep(entrada);
-    requestAI(entrada, false);
+    if (!entrada.domainRepChecked) requestDomainRep(entrada);
+    if (!reusedComplete) requestAI(entrada, false);
     evaluateAutoAlert(entrada);
   }
 
@@ -3021,11 +3762,20 @@
     }
   }
 
+  function onIkReady(ev) {
+    const ik = ev && ev.detail && ev.detail.ik;
+    if (ik && /^[a-z0-9]{6,24}$/i.test(ik)) {
+      cachedGmailIk = ik;
+      if (!inboxScanning) scheduleScan();
+    }
+  }
+
   function onNavigate() {
     cerrarSuperpuesto(false);
     cerrarModal(false);
     closeScanMenu();
-    // Limpiar el historial de chat de correos anteriores al navegar a otro correo
+    queuedRowMap.clear();
+    visibleRowIds.clear();
     cache.forEach(function (entrada) {
       entrada.chat = [];
       entrada.chatBusy = false;
@@ -3037,7 +3787,10 @@
   function teardown() {
     if (observer) observer.disconnect();
     observer = null;
+    if (rowObserver) rowObserver.disconnect();
+    rowObserver = null;
     clearTimeout(scanTimer);
+    clearTimeout(persistVerdictsTimer);
     cerrarSuperpuesto(false);
     cerrarModal(false);
     closeScanMenu();
@@ -3045,34 +3798,25 @@
     const fab = document.getElementById('spyfox-inbox-fab');
     if (fab) fab.remove();
     window.removeEventListener('hashchange', onNavigate);
+    window.removeEventListener('spyfox-ik-ready', onIkReady);
     document.removeEventListener('click', onGlobalClick, true);
     document.removeEventListener('auxclick', onGlobalClick, true);
     document.removeEventListener('keydown', onGlobalKey, true);
   }
 
   async function init() {
-    const r = await readStorage([KEYS.settings, KEYS.blocked, KEYS.trusted, KEYS.alertSeen, KEYS.history, KEYS.knownSenders]);
+    const r = await readStorage([KEYS.settings, KEYS.blocked, KEYS.trusted, KEYS.alertSeen, KEYS.verdicts, KEYS.knownSenders]);
     settings = DEFAULTS.mergeSettings(r[KEYS.settings]);
     blockedList = Array.isArray(r[KEYS.blocked]) ? r[KEYS.blocked] : [];
     trustedList = Array.isArray(r[KEYS.trusted]) ? r[KEYS.trusted] : [];
     knownSenders = (r[KEYS.knownSenders] && typeof r[KEYS.knownSenders] === 'object') ? r[KEYS.knownSenders] : {};
     (Array.isArray(r[KEYS.alertSeen]) ? r[KEYS.alertSeen] : []).forEach(function (c) { alertSeen.add(String(c)); });
-    (Array.isArray(r[KEYS.history]) ? r[KEYS.history] : []).forEach(function (h) {
-      if (!h || !h.email) return;
-      const sig = rowSig(h.email, h.asunto);
-      const prev = persistedVerdicts.get(sig);
-      if (!prev || (h.fecha || 0) >= (prev.fecha || 0)) {
-        persistedVerdicts.set(sig, {
-          email: String(h.email).trim().toLowerCase(),
-          asunto: String(h.asunto || '').trim(),
-          nivel: h.nivel || 'verde',
-          score: Number(h.score) || 0,
-          iaVeredicto: h.iaVeredicto || null,
-          iaCategoria: h.iaCategoria || null,
-          fecha: h.fecha || 0
-        });
-      }
-      if (h.nivel === 'rojo') highRiskEmails.add(String(h.email).trim().toLowerCase());
+    (Array.isArray(r[KEYS.verdicts]) ? r[KEYS.verdicts] : []).forEach(function (v) {
+      if (!v || v.v !== VERDICT_SCHEMA_VERSION || !v.email || !v.isFull) return;
+      if (v.key) persistedVerdicts.set(v.key, v);
+      canonicalThreadKeys(v).forEach(function (k) { persistedVerdicts.set(k, v); });
+      if (v.sig && v.sig !== '|') persistedVerdicts.set(v.sig, v);
+      if (v.finalLevel === 'rojo') highRiskEmails.add(String(v.email).trim().toLowerCase());
     });
 
     try {
@@ -3092,11 +3836,38 @@
           trustedList = Array.isArray(changes[KEYS.trusted].newValue) ? changes[KEYS.trusted].newValue : [];
           mustRecalc = true;
         }
+        if (changes[KEYS.verdicts] && !changes[KEYS.verdicts].newValue) {
+          persistedVerdicts.clear();
+          deepByThread.clear();
+          deepBySig.clear();
+          inboxCache.clear();
+          mustRecalc = true;
+        }
         if (mustRecalc) {
+          const seenRecs = new Set();
+          deepByThread.forEach(function (rec) {
+            if (!rec || seenRecs.has(rec) || !rec.datos) return;
+            seenRecs.add(rec);
+            rec.reglas = runHeuristics(rec.datos);
+            rec.sensitivity = settings.sensitivity;
+            rec.org = activeOrg();
+            const res = combinedResult(rec);
+            rememberPersistedVerdict(rec.datos, rec.reglas, rec.ia, rec.domainRep, res);
+          });
+          deepBySig.forEach(function (rec) {
+            if (!rec || seenRecs.has(rec) || !rec.datos) return;
+            seenRecs.add(rec);
+            rec.reglas = runHeuristics(rec.datos);
+            rec.sensitivity = settings.sensitivity;
+            rec.org = activeOrg();
+            const res = combinedResult(rec);
+            rememberPersistedVerdict(rec.datos, rec.reglas, rec.ia, rec.domainRep, res);
+          });
           cache.forEach(function (entrada) {
             entrada.reglas = runHeuristics(entrada.datos);
             redrawEntry(entrada);
           });
+          inboxCache.clear();
           tagInboxRows();
         }
       });
@@ -3108,8 +3879,8 @@
           scanEntireInbox({
             useAI: msg.conIA !== false,
             pages: msg.pages || 1,
-            deep: !!msg.deep,
-            maxDeep: msg.maxDeep || 20
+            deep: true,
+            maxEmails: msg.maxEmails || (msg.deep && msg.maxDeep ? msg.maxDeep : 0)
           })
             .then(sendResponse)
             .catch(function (e) { sendResponse({ ok: false, error: e.message || String(e) }); });
@@ -3153,6 +3924,7 @@
     observer = new MutationObserver(scheduleScan);
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('hashchange', onNavigate);
+    window.addEventListener('spyfox-ik-ready', onIkReady);
     document.addEventListener('click', onGlobalClick, true);
     document.addEventListener('auxclick', onGlobalClick, true);
     document.addEventListener('keydown', onGlobalKey, true);

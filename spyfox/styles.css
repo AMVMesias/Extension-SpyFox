@@ -1101,8 +1101,23 @@
   border: 1px solid rgba(34, 197, 94, 0.35);
 }
 
-.spyfox-inbox-tag {
-  cursor: pointer;
+.spyfox-inbox-tag-trusted {
+  background: rgba(14, 165, 233, 0.14);
+  color: #0369a1;
+  border: 1px solid rgba(14, 165, 233, 0.35);
+}
+
+.spyfox-inbox-tag-pending {
+  background: rgba(148, 163, 184, 0.14);
+  color: #64748b;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font-weight: 600;
+}
+
+.spyfox-spinner-xs {
+  width: 10px;
+  height: 10px;
+  border-width: 1.6px;
 }
 
 .spyfox-row-dimmed {

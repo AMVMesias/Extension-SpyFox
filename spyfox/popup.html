@@ -57,20 +57,19 @@
       <div class="inbox-scan-head">
         <div class="inbox-scan-text">
           <strong>Escanear bandeja completa</strong>
-          <span class="muted-xs" id="inbox-scan-status">Escanea varias páginas o lee el cuerpo y enlaces de cada correo.</span>
+          <span class="muted-xs" id="inbox-scan-status">Análisis unificado en segundo plano: lee cuerpo, enlaces, BCC e IA sin abrir correos.</span>
         </div>
         <button type="button" class="btn btn-primary" id="btn-scan-inbox">Escanear</button>
       </div>
       <div class="inbox-scan-opts">
-        <select id="scan-mode" aria-label="Modo de escaneo">
-          <option value="fast" selected>Por páginas (Rápido · Lista + IA)</option>
-          <option value="deep">Profundo (Abre cuerpo + enlaces)</option>
+        <select id="scan-mode" aria-label="Alcance de escaneo">
+          <option value="limit" selected>Primeros correos (cuerpo + enlaces + IA)</option>
+          <option value="pages">Páginas completas (cuerpo + enlaces + IA)</option>
         </select>
-        <select id="scan-pages" aria-label="Alcance del escaneo">
-          <option value="1" selected>1 pág.</option>
-          <option value="2">2 págs.</option>
-          <option value="3">3 págs.</option>
-          <option value="5">5 págs.</option>
+        <select id="scan-pages" aria-label="Cantidad a analizar">
+          <option value="25" selected>25 correos</option>
+          <option value="50">50 correos</option>
+          <option value="100">100 correos</option>
         </select>
       </div>
     </div>
@@ -261,7 +260,7 @@
         <input type="checkbox" id="set-inbox-hl">
       </label>
       <label class="toggle-row">
-        <span>Escaneo automático rápido de bandeja (heurísticas)</span>
+        <span>Análisis automático completo en bandeja (cuerpo, enlaces e IA)</span>
         <input type="checkbox" id="set-auto-scan-inbox">
       </label>
       <label class="toggle-row">

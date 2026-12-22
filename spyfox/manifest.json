@@ -34,6 +34,16 @@
   "content_scripts": [
     {
       "matches": [
+        "https://mail.google.com/*"
+      ],
+      "js": [
+        "gmail-bridge.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
         "https://mail.google.com/*",
         "https://outlook.live.com/*",
         "https://outlook.office.com/*",

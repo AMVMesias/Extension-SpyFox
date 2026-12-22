@@ -501,7 +501,7 @@
   });
 
   $('btn-clear-history').addEventListener('click', function () {
-    chrome.storage.local.remove([KEYS.history, KEYS.stats, KEYS.seen]);
+    chrome.storage.local.remove([KEYS.history, KEYS.stats, KEYS.seen, KEYS.verdicts]);
   });
 
   // Sub-tabs Bot / Escáner
@@ -593,18 +593,17 @@
     const mode = $('scan-mode').value;
     const sel = $('scan-pages');
     sel.replaceChildren();
-    if (mode === 'deep') {
+    if (mode === 'limit') {
       [
-        ['10', '10 correos'],
-        ['20', '20 correos'],
-        ['35', '35 correos']
+        ['25', '25 correos'],
+        ['50', '50 correos'],
+        ['100', '100 correos']
       ].forEach(function (pair) { sel.appendChild(new Option(pair[1], pair[0])); });
     } else {
       [
         ['1', '1 pág.'],
         ['2', '2 págs.'],
-        ['3', '3 págs.'],
-        ['5', '5 págs.']
+        ['3', '3 págs.']
       ].forEach(function (pair) { sel.appendChild(new Option(pair[1], pair[0])); });
     }
   }
@@ -615,14 +614,14 @@
     const btn = $('btn-scan-inbox');
     const st = $('inbox-scan-status');
     const mode = $('scan-mode').value;
-    const val = parseInt($('scan-pages').value, 10) || 1;
-    const deep = mode === 'deep';
+    const val = parseInt($('scan-pages').value, 10) || 25;
+    const isLimit = mode === 'limit';
 
     btn.disabled = true;
     btn.textContent = 'Escaneando…';
-    st.textContent = deep
-      ? ('Escaneo profundo de ' + val + ' correos: leyendo cuerpo y enlaces…')
-      : ('Escaneando ' + val + (val > 1 ? ' páginas' : ' página') + ' con Heurísticas + NVIDIA IA…');
+    st.textContent = isLimit
+      ? ('Análisis completo de ' + val + ' correos (cuerpo, enlaces, RDAP + IA)…')
+      : ('Análisis completo de ' + val + (val > 1 ? ' páginas' : ' página') + ' (cuerpo, enlaces, RDAP + IA)…');
 
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
       const tab = tabs && tabs[0];
@@ -635,9 +634,9 @@
       chrome.tabs.sendMessage(tab.id, {
         tipo: 'escanear-bandeja',
         conIA: true,
-        pages: deep ? 1 : val,
-        deep: deep,
-        maxDeep: deep ? val : 20
+        pages: isLimit ? 1 : val,
+        deep: true,
+        maxEmails: isLimit ? val : 0
       }, function (resp) {
         btn.disabled = false;
         btn.textContent = 'Escanear';
@@ -649,7 +648,7 @@
           st.textContent = resp.error || 'No se encontraron correos visibles en la bandeja.';
           return;
         }
-        st.textContent = 'Listo (' + (resp.deep ? 'Profundo' : 'Rápido') + ' · ' + (resp.pagesScanned || 1) + ' pág.): ' +
+        st.textContent = 'Listo (' + (resp.pagesScanned || 1) + ' pág.): ' +
           resp.total + ' correos · ' + resp.rojo + ' peligro · ' + resp.amarillo + ' precaución · ' + resp.verde + ' seguros.';
       });
     });

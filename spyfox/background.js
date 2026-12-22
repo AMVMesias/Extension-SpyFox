@@ -21,7 +21,7 @@ const ANALYZER = self.SpyFoxAnalyzer;
 const TIMEOUT_MS = 28000;
 const MAX_BODY_CHARS = 5500;
 const MAX_LINKS = 15;
-const MAX_CACHE = 80;
+const MAX_CACHE = 400;
 
 const FALLBACK_CHAIN = [
   'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -355,7 +355,7 @@ async function llamarNvidiaChat(apiKey, model, messages, opts) {
     throw Object.assign(new Error('Clave API de NVIDIA inválida o sin permisos. Revísala en Ajustes.'), { retryable: false });
   }
   if (res.status === 429) {
-    throw Object.assign(new Error('Límite temporal de solicitudes en NVIDIA NIM. Intenta de nuevo en unos segundos.'), { retryable: true });
+    throw Object.assign(new Error('Límite temporal de solicitudes en NVIDIA NIM. Intenta de nuevo en unos segundos.'), { retryable: true, rateLimited: true });
   }
   if (!res.ok) {
     let detalle = '';
@@ -391,6 +391,9 @@ async function llamarConFallback(apiKey, preferredModel, messages, opts) {
     } catch (e) {
       ultimoError = e;
       if (!e.retryable) throw e;
+      if (e.rateLimited && i + 1 < modelos.length) {
+        await new Promise(function (resolve) { setTimeout(resolve, 650); });
+      }
     }
   }
   throw ultimoError || new Error('No se pudo contactar con ningún modelo de NVIDIA NIM.');
@@ -446,50 +449,55 @@ function nombreCortoModelo(id) {
 // ===== Operaciones principales ==============================================
 
 async function analizarCorreoIA(datos, reglas, forzar) {
-  const ajustes = await leerAjustes();
-  if (!ajustes.aiEnabled) return { estado: 'desactivada' };
+  return withKeepAlive(async function () {
+    const ajustes = await leerAjustes();
+    if (!ajustes.aiEnabled) return { estado: 'desactivada' };
 
-  const { key } = resolverApiKey(ajustes);
-  if (!key) {
-    return {
-      estado: 'sin-clave',
-      error: 'Configura tu clave API de NVIDIA en Ajustes para activar la IA en la nube.'
-    };
-  }
+    const { key } = resolverApiKey(ajustes);
+    if (!key) {
+      return {
+        estado: 'sin-clave',
+        error: 'Configura tu clave API de NVIDIA en Ajustes para activar la IA en la nube.'
+      };
+    }
 
-  const claveCache = hashTexto(
-    ajustes.aiModel + '|' + (datos.email || '') + '|' + (datos.asunto || '') + '|' +
-    String(datos.cuerpo || '').slice(0, 800) + '|' +
-    ((datos.htmlSignals && datos.htmlSignals.isBcc) ? ('bcc:' + (datos.htmlSignals.bccText || '1')) : '') + '|' +
-    ((datos.enlaces || []).slice(0, 5).map(function (e) { return e && e.href || ''; }).join(','))
-  );
-  if (!forzar && aiCache.has(claveCache)) {
-    return Object.assign({ desdeCache: true }, aiCache.get(claveCache));
-  }
+    const hs = datos.htmlSignals || {};
+    const claveCache = hashTexto(
+      ajustes.aiModel + '|' + (datos.email || '') + '|' + (datos.replyTo || '') + '|' + (datos.asunto || '') + '|' +
+      String(datos.cuerpo || '').slice(0, 900) + '|' +
+      (hs.isBcc ? ('bcc:' + (hs.bccText || '1')) : '') + '|' +
+      (hs.authFailed ? 'af:1' : '') + '|' +
+      ((datos.enlaces || []).slice(0, 8).map(function (e) { return e && e.href || ''; }).join(','))
+    );
+    if (!forzar && aiCache.has(claveCache)) {
+      return Object.assign({ desdeCache: true }, aiCache.get(claveCache));
+    }
 
-  try {
-    const dom = ANALYZER.dominioDeEmail(datos.email);
-    const domainRep = dom ? await consultarReputacionDominio(dom) : null;
-    const messages = [
-      { role: 'system', content: SYSTEM_ANALISIS },
-      { role: 'user', content: construirContextoCorreo(datos, reglas, domainRep) }
-    ];
-    const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
-      temperature: 0.1,
-      maxTokens: 520
-    });
-    const parsed = validarAnalisisJson(resp.content);
-    const resultado = Object.assign({
-      estado: 'listo',
-      motor: nombreCortoModelo(resp.model),
-      modelId: resp.model,
-      ms: resp.ms
-    }, parsed);
-    guardarEnCache(claveCache, resultado);
-    return resultado;
-  } catch (e) {
-    return { estado: 'error', error: e.message || String(e) };
-  }
+    try {
+      const dom = ANALYZER.dominioDeEmail(datos.email);
+      const domainRep = dom ? await consultarReputacionDominio(dom) : null;
+      const messages = [
+        { role: 'system', content: SYSTEM_ANALISIS },
+        { role: 'user', content: construirContextoCorreo(datos, reglas, domainRep) }
+      ];
+      const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
+        temperature: 0.1,
+        maxTokens: 520
+      });
+      const parsed = validarAnalisisJson(resp.content);
+      const resultado = Object.assign({
+        estado: 'listo',
+        motor: nombreCortoModelo(resp.model),
+        modelId: resp.model,
+        ms: resp.ms,
+        domainRep: domainRep && domainRep.ok ? domainRep : null
+      }, parsed);
+      guardarEnCache(claveCache, resultado);
+      return resultado;
+    } catch (e) {
+      return { estado: 'error', error: e.message || String(e) };
+    }
+  });
 }
 
 async function responderBotChat(payload) {

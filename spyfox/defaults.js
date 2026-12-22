@@ -39,7 +39,8 @@
     trusted: 'spyfoxTrusted',
     alertSeen: 'spyfoxAlertSeen',
     account: 'spyfoxAccount',
-    knownSenders: 'spyfoxKnownSenders'
+    knownSenders: 'spyfoxKnownSenders',
+    verdicts: 'spyfoxVerdicts'
   };
 
   const SENSITIVITY_THRESHOLDS = {
