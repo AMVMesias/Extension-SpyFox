@@ -100,7 +100,8 @@
     'klclick.com', 'iterable.com', 'mailgun.org', 'postmarkapp.com',
     'awstrack.me', 'amazonses.com', 'brevo.com', 'sendinblue.com', 'substack.com', 'beehiiv.com',
     'rs6.net', 'constantcontact.com', 'exacttarget.com', 'pardot.com',
-    'mailjet.com', 'mjt.lu', 'sparkpostmail.com', 'mktomail.com', 'embluemail.com', 'acemlna.com'
+    'mailjet.com', 'mjt.lu', 'sparkpostmail.com', 'mktomail.com', 'embluemail.com', 'acemlna.com',
+    'c.gle', 'goo.gle', 'g.co', 'aka.ms'
   ];
 
   // Patrones de notificaciones técnicas / desarrollo (PRs, commits, CI/CD, issues)
@@ -108,8 +109,27 @@
 
   // Marcas y bancos frecuentemente suplantados (global + Latinoamérica / Ecuador)
   const MARCAS_CONOCIDAS = [
-    { nombre: 'Google', keywords: ['google', 'gmail', 'google drive', 'google workspace'], dominios: ['google.com', 'youtube.com', 'gmail.com'] },
-    { nombre: 'Microsoft', keywords: ['microsoft', 'office 365', 'outlook', 'onedrive', 'microsoft 365'], dominios: ['microsoft.com', 'office.com', 'office365.com', 'live.com', 'outlook.com', 'microsoftonline.com'] },
+    {
+      nombre: 'Google',
+      keywords: ['google', 'gmail', 'google drive', 'google workspace', 'google vids'],
+      dominios: [
+        'google.com', 'google.es', 'google.com.ec', 'google.com.mx', 'google.com.ar',
+        'google.com.co', 'google.com.pe', 'google.com.br', 'google.cl', 'google.co.uk',
+        'google.org', 'google.dev', 'google.ai', 'youtube.com', 'youtu.be',
+        'gmail.com', 'googlemail.com', 'withgoogle.com', 'googleapis.com',
+        'googleblog.com', 'googleusercontent.com', 'gstatic.com', 'googlevideo.com',
+        'googlegroups.com', 'g.co', 'goo.gl', 'goo.gle', 'c.gle', 'vids.new', 'docs.new',
+        'sheets.new', 'slides.new', 'android.com', 'chrome.com', 'chromium.org'
+      ]
+    },
+    {
+      nombre: 'Microsoft',
+      keywords: ['microsoft', 'office 365', 'outlook', 'onedrive', 'microsoft 365'],
+      dominios: [
+        'microsoft.com', 'office.com', 'office365.com', 'live.com', 'outlook.com',
+        'microsoftonline.com', 'cloud.microsoft', 'sharepoint.com', 'aka.ms', 'azure.com'
+      ]
+    },
     { nombre: 'Apple', keywords: ['apple', 'icloud', 'apple id', 'app store'], dominios: ['apple.com', 'icloud.com'] },
     { nombre: 'PayPal', keywords: ['paypal'], dominios: ['paypal.com', 'paypal.es', 'paypal.me'] },
     { nombre: 'Netflix', keywords: ['netflix'], dominios: ['netflix.com'] },
@@ -652,11 +672,17 @@
     });
   }
 
+  function esDominioGoogleOficial(dominio) {
+    const d = String(dominio || '').toLowerCase();
+    return /^([a-z0-9-]+\.)*google\.(com\.[a-z]{2}|co\.[a-z]{2}|[a-z]{2})$/i.test(d);
+  }
+
   function detectarMarcaSuplantada(nombre, usuario, dominio) {
     if (!dominio) return null;
     const textoRem = normalizar(nombre + ' ' + usuario);
     for (const marca of MARCAS_CONOCIDAS) {
-      const esOficial = marca.dominios.some(function (d) { return mismoSitio(dominio, d); });
+      const esOficial = (marca.nombre === 'Google' && esDominioGoogleOficial(dominio)) ||
+        marca.dominios.some(function (d) { return mismoSitio(dominio, d); });
       if (esOficial) continue;
       // ¿Nombre o usuario dice ser la marca?
       const mencionaMarca = marca.keywords.some(function (kw) {
@@ -747,11 +773,14 @@
       const mismatch = !!(mostrado && !mismoSitio(mostrado, info.host) && !esEspTracker(info.host));
       const imitadorOrg = org ? esDominioParecido(info.host, org) : false;
       const imitadorMarca = MARCAS_CONOCIDAS.find(function (m) {
+        if (m.nombre === 'Google' && esDominioGoogleOficial(info.host)) return false;
         return !m.dominios.some(function (d) { return mismoSitio(info.host, d); }) &&
                m.dominios.some(function (d) { return esDominioParecido(info.host, d); });
       });
       const puny = esPunycodeOHomografo(info.rawHost);
-      const acortador = esAcortador(info.host);
+      const esGooGlDeGoogle = info.host === 'goo.gl' && senderDomain &&
+        (mismoSitio(senderDomain, 'google.com') || esDominioGoogleOficial(senderDomain));
+      const acortador = !esGooGlDeGoogle && esAcortador(info.host);
       const ip = esIP(info.host);
       const userInfo = info.hasUserInfo;
       const tldRiesgo = TLDS_RIESGO.includes(tldDe(info.host));
@@ -939,7 +968,11 @@
     }
 
     // 2. Reply-To distinto al dominio del remitente
-    if (dominio && dominioReply && !mismoSitio(dominio, dominioReply)) {
+    // Excepción legítima: plataformas oficiales colaborativas (Google Drive/Docs/Vids/Calendar, GitHub, Figma, Notion, etc.)
+    // que envían desde noreply/shares/comments y ponen el correo del colaborador real en Reply-To.
+    const esRelayColaborativoOficial = plataformaOficial &&
+      /(noreply|no-reply|shares|comments|notifications|notify|calendar|classroom|invites)/i.test(usuario);
+    if (dominio && dominioReply && !mismoSitio(dominio, dominioReply) && !esRelayColaborativoOficial) {
       const esGratis = PROVEEDORES_GRATUITOS.includes(dominioReply);
       sumar('REPLY_TO_DISTINTO',
         'El correo dice venir de ' + dominio + ', pero si respondes tu mensaje irá a ' + replyTo +

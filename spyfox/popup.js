@@ -459,6 +459,10 @@
     $('set-ai-model').value = settings.aiModel;
     $('set-bot-model').value = settings.botModel;
     $('set-sensitivity').value = settings.sensitivity;
+    const thr = DEFAULTS.SENSITIVITY_THRESHOLDS[settings.sensitivity] || DEFAULTS.SENSITIVITY_THRESHOLDS.balanced;
+    if ($('sensitivity-hint')) {
+      $('sensitivity-hint').textContent = 'Umbrales activos (' + thr.label + '): Precaución ≥ ' + thr.yellow + ' · Peligro ≥ ' + thr.red;
+    }
     $('set-link-shield').value = settings.linkShield;
     $('set-org-domain').value = settings.orgDomain || '';
     $('set-auto-alert').checked = !!settings.autoAlertHighRisk;
@@ -592,7 +596,23 @@
     saveSettings({ botModel: $('set-bot-model').value });
   });
   $('set-sensitivity').addEventListener('change', function () {
-    saveSettings({ sensitivity: $('set-sensitivity').value });
+    const nextSens = $('set-sensitivity').value;
+    const recalcHist = historyData.map(function (h) {
+      const s = Number(h.score) || 0;
+      return Object.assign({}, h, { nivel: ANALYZER.nivelDe(s, nextSens) });
+    });
+    const newThreats = recalcHist.filter(function (h) { return h.nivel !== 'verde'; }).length;
+    saveSettings({ sensitivity: nextSens }, function () {
+      hydrateSettingsUI();
+      chrome.storage.local.get([KEYS.stats], function (r) {
+        const st = (r && r[KEYS.stats]) || { analyzed: recalcHist.length, threats: 0 };
+        st.threats = newThreats;
+        const patch = {};
+        patch[KEYS.history] = recalcHist;
+        patch[KEYS.stats] = st;
+        chrome.storage.local.set(patch);
+      });
+    });
   });
   $('set-link-shield').addEventListener('change', function () {
     saveSettings({ linkShield: $('set-link-shield').value });

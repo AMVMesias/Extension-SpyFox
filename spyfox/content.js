@@ -31,7 +31,7 @@
   const MAX_SEEN = 1000;
   const MAX_ALERTS = 500;
   const MAX_VERDICTS = 250;
-  const VERDICT_SCHEMA_VERSION = 5;
+  const VERDICT_SCHEMA_VERSION = 6;
   const AUTO_CONCURRENCY = 3;
   const BULK_CONCURRENCY = 3;
   const DEBOUNCE_MS = 320;
