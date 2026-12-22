@@ -42,10 +42,12 @@
   let myAccount = '';
   let detectedOrg = '';
   const cache = new Map(); // clave -> { datos, reglas, ia, chat: [], activeTab, aviso, messageEl }
-  const deepBySig = new Map(); // "email|asunto" -> { datos, reglas, ia }
+  const deepBySig = new Map(); // "email|asuntoNorm" -> { datos, reglas, ia, domainRep, threadId }
+  const deepByThread = new Map(); // threadId -> { datos, reglas, ia, domainRep }
+  const persistedVerdicts = new Map(); // "email|asuntoNorm" -> { email, asunto, nivel, score, iaVeredicto, iaCategoria, fecha }
   let activeEmailKey = '';
   const alertSeen = new Set();
-  let overlay = null;      // { tipo: 'panel'|'resumen', clave, chip, nodo }
+  let overlay = null;      // { tipo: 'panel', clave, chip, nodo }
   let linkModal = null;
   let scanTimer = null;
   let observer = null;
@@ -485,11 +487,19 @@
 
     const msgId = container.getAttribute('data-message-id') ||
       container.getAttribute('data-legacy-message-id') || '';
+    const threadNode = container.querySelector('[data-legacy-thread-id], [data-thread-id]') ||
+      (mainZone && mainZone.querySelector ? mainZone.querySelector('h2.hP[data-legacy-thread-id], h2.hP[data-thread-perm-id], [data-legacy-thread-id], [data-thread-id]') : null);
+    const threadId = threadNode
+      ? (threadNode.getAttribute('data-legacy-thread-id') || threadNode.getAttribute('data-thread-perm-id') || threadNode.getAttribute('data-thread-id') || '')
+      : '';
     const contentHash = hashStr(email + '|' + asunto + '|' + cuerpo.slice(0, 220));
     const clave = msgId ? (msgId + '_' + contentHash) : ('sf_' + contentHash);
+    const alertKey = msgId || threadId || ('sf_' + hashStr(email + '|' + normalizeSubject(asunto)));
 
     return {
       clave: clave,
+      alertKey: alertKey,
+      threadId: threadId,
       nombre: nombre,
       email: email,
       replyTo: replyTo,
@@ -812,6 +822,7 @@
     sendBG({ tipo: 'consultar-dominio', dominio: dom }).then(function (rep) {
       if (rep && rep.ok) {
         entrada.domainRep = rep;
+        saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, rep);
         redrawEntry(entrada);
       }
     });
@@ -871,8 +882,10 @@
     }).then(function (resp) {
       entrada.ia = resp || { estado: 'error', error: 'Sin respuesta de IA.' };
       const finalRes = combinedResult(entrada);
-      const sig = rowSig(entrada.datos.email, entrada.datos.asunto);
-      deepBySig.set(sig, { datos: entrada.datos, reglas: entrada.reglas, ia: entrada.ia });
+      saveDeepEntry(entrada.datos, entrada.reglas, entrada.ia, entrada.domainRep);
+      if (entrada.ia.estado === 'listo') {
+        rememberPersistedVerdict(entrada.datos, finalRes);
+      }
       if (finalRes.level === 'rojo') highRiskEmails.add(entrada.datos.email);
       redrawEntry(entrada);
       if (entrada.ia.estado === 'listo') {
@@ -930,8 +943,8 @@
       ev.stopPropagation();
       const entrada = cache.get(chip.dataset.spyfoxClave);
       if (!entrada) return;
-      if (overlay && overlay.chip === chip && overlay.tipo === 'panel') cerrarSuperpuesto(true);
-      else abrirSuperpuesto(chip, entrada, 'panel', false);
+      if (overlay && overlay.chip === chip) cerrarSuperpuesto(true);
+      else abrirSuperpuesto(chip, entrada, false);
     });
     chip.addEventListener('keydown', function (ev) { ev.stopPropagation(); });
     return chip;
@@ -976,7 +989,7 @@
     rojo: 'ALTO RIESGO'
   };
 
-  function buildHeader(node, res, isSummary) {
+  function buildHeader(node, res) {
     const cab = el('div', 'spyfox-cab');
     const logo = document.createElement('img');
     logo.className = 'spyfox-brand-icon';
@@ -1006,13 +1019,11 @@
     scoreBox.appendChild(el('span', 'spyfox-score-lbl', 'Riesgo'));
     cab.appendChild(scoreBox);
 
-    if (!isSummary) {
-      const closeX = el('button', 'spyfox-close-x', '×');
-      closeX.type = 'button';
-      closeX.setAttribute('aria-label', 'Cerrar panel SpyFox');
-      closeX.addEventListener('click', function () { cerrarSuperpuesto(true); });
-      cab.appendChild(closeX);
-    }
+    const closeX = el('button', 'spyfox-close-x', '×');
+    closeX.type = 'button';
+    closeX.setAttribute('aria-label', 'Cerrar panel SpyFox');
+    closeX.addEventListener('click', function () { cerrarSuperpuesto(true); });
+    cab.appendChild(closeX);
 
     node.appendChild(cab);
 
@@ -1488,7 +1499,7 @@
     node.setAttribute('role', 'dialog');
     node.tabIndex = -1;
 
-    buildHeader(node, res, false);
+    buildHeader(node, res);
 
     // Pestañas
     const tabs = el('div', 'spyfox-tabs');
@@ -1529,76 +1540,14 @@
     return node;
   }
 
-  function createSummaryAlert(entrada) {
-    const res = combinedResult(entrada);
-    const node = el('section', 'spyfox-root spyfox-ov spyfox-resumen spyfox-lv-rojo');
-    node.id = 'spyfox-ov';
-    node.dataset.spyfoxTheme = resolveTheme();
-    node.dataset.spyfoxClave = entrada.datos.clave;
-    node.setAttribute('role', 'alertdialog');
-    node.tabIndex = -1;
-
-    buildHeader(node, res, true);
-
-    const body = el('div', 'spyfox-body');
-    body.appendChild(el('p', 'spyfox-ia-summary',
-      'Detectamos señales graves de engaño o phishing. No hagas clic en enlaces ni entregues contraseñas o pagos.'));
-
-    const top3 = res.reasons.slice().sort(function (a, b) { return b.puntos - a.puntos; }).slice(0, 3);
-    if (top3.length) {
-      const ul = el('ul', 'spyfox-reasons');
-      top3.forEach(function (r) {
-        const li = el('li', 'spyfox-reason-item');
-        li.appendChild(el('span', 'spyfox-reason-pts', '+' + r.puntos));
-        li.appendChild(el('span', '', r.texto));
-        ul.appendChild(li);
-      });
-      body.appendChild(ul);
-    }
-    node.appendChild(body);
-
-    const footer = el('div', 'spyfox-footer');
-    const row = el('div', 'spyfox-actions-grid');
-
-    const delBtn = el('button', 'spyfox-btn spyfox-btn-danger', 'Eliminar correo');
-    delBtn.type = 'button';
-    delBtn.addEventListener('click', function () { triggerNativeDelete(entrada); });
-    row.appendChild(delBtn);
-
-    const botBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Preguntar a Bot IA');
-    botBtn.type = 'button';
-    botBtn.addEventListener('click', function () {
-      entrada.activeTab = 'bot';
-      if (overlay && overlay.chip) abrirSuperpuesto(overlay.chip, entrada, 'panel', false);
-    });
-    row.appendChild(botBtn);
-
-    const detBtn = el('button', 'spyfox-btn', 'Ver detalle');
-    detBtn.type = 'button';
-    detBtn.addEventListener('click', function () {
-      entrada.activeTab = 'resumen';
-      if (overlay && overlay.chip) abrirSuperpuesto(overlay.chip, entrada, 'panel', false);
-    });
-    row.appendChild(detBtn);
-
-    const okBtn = el('button', 'spyfox-btn', 'Cerrar');
-    okBtn.type = 'button';
-    okBtn.addEventListener('click', function () { cerrarSuperpuesto(true); });
-    row.appendChild(okBtn);
-
-    footer.appendChild(row);
-    node.appendChild(footer);
-    return node;
-  }
-
   // ===== Posicionamiento y ciclo de vida del panel =========================
 
-  function abrirSuperpuesto(chip, entrada, tipo, auto) {
+  function abrirSuperpuesto(chip, entrada, auto) {
     cerrarSuperpuesto(false);
     cerrarModal(false);
-    const node = tipo === 'resumen' ? createSummaryAlert(entrada) : createPanel(entrada);
+    const node = createPanel(entrada);
     document.body.appendChild(node);
-    overlay = { tipo: tipo, clave: entrada.datos.clave, chip: chip, nodo: node };
+    overlay = { tipo: 'panel', clave: entrada.datos.clave, chip: chip, nodo: node };
     chip.setAttribute('aria-expanded', 'true');
     posicionarSuperpuesto();
     window.addEventListener('scroll', posicionarSuperpuesto, true);
@@ -1640,7 +1589,7 @@
     if (!overlay || overlay.clave !== entrada.datos.clave) return;
     const oldBody = overlay.nodo.querySelector('.spyfox-body');
     const scrollPos = oldBody ? oldBody.scrollTop : 0;
-    const fresh = overlay.tipo === 'resumen' ? createSummaryAlert(entrada) : createPanel(entrada);
+    const fresh = createPanel(entrada);
     overlay.nodo.replaceWith(fresh);
     overlay.nodo = fresh;
     const newBody = fresh.querySelector('.spyfox-body');
@@ -1672,12 +1621,14 @@
   function evaluateAutoAlert(entrada) {
     if (!settings.autoAlertHighRisk) return;
     const clave = entrada.datos.clave;
-    if (alertSeen.has(clave) || overlay || linkModal) return;
+    const aKey = entrada.datos.alertKey || clave;
+    if (alertSeen.has(aKey) || alertSeen.has(clave) || overlay || linkModal) return;
     if (combinedResult(entrada).level !== 'rojo') return;
     const chip = document.querySelector('.spyfox-chip[data-spyfox-clave="' + CSS.escape(clave) + '"]');
     if (!chip || !chip.getClientRects().length) return;
-    markAlertSeen(clave);
-    abrirSuperpuesto(chip, entrada, 'resumen', true);
+    markAlertSeen(aKey);
+    entrada.activeTab = 'resumen';
+    abrirSuperpuesto(chip, entrada, true);
   }
 
   // ===== Escudo anti-clics en enlaces peligrosos ===========================
@@ -1811,8 +1762,143 @@
   let cancelInboxScan = false;
   let lastInboxReport = null;
 
+  function normalizeSubject(s) {
+    return String(s || '')
+      .replace(/^\s*(?:(?:re|fwd|fw|rv|enc)\s*:\s*)+/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+      .slice(0, 70);
+  }
+
   function rowSig(email, asunto) {
-    return String(email || '').trim().toLowerCase() + '|' + String(asunto || '').trim().toLowerCase().slice(0, 70);
+    return String(email || '').trim().toLowerCase() + '|' + normalizeSubject(asunto);
+  }
+
+  function saveDeepEntry(datos, reglas, ia, domainRep) {
+    if (!datos) return;
+    const rec = { datos: datos, reglas: reglas, ia: ia || null, domainRep: domainRep || null, threadId: datos.threadId || '' };
+    const sig = rowSig(datos.email, datos.asunto);
+    if (datos.email && sig !== '|') deepBySig.set(sig, rec);
+    if (datos.threadId) deepByThread.set(String(datos.threadId), rec);
+  }
+
+  function rememberPersistedVerdict(datos, res) {
+    if (!datos || !res || !datos.email) return;
+    const sig = rowSig(datos.email, datos.asunto);
+    persistedVerdicts.set(sig, {
+      email: String(datos.email).trim().toLowerCase(),
+      asunto: String(datos.asunto || '').trim(),
+      nivel: res.level,
+      score: res.score,
+      iaVeredicto: res.ia && res.ia.estado === 'listo' ? res.ia.veredicto : null,
+      iaCategoria: res.ia && res.ia.estado === 'listo' ? res.ia.categoria : null,
+      fecha: Date.now()
+    });
+  }
+
+  function findDeepForRow(rowData) {
+    if (!rowData) return null;
+    if (rowData.threadId && deepByThread.has(String(rowData.threadId))) {
+      return deepByThread.get(String(rowData.threadId));
+    }
+    const primary = deepBySig.get(rowSig(rowData.email, rowData.asunto));
+    if (primary) return primary;
+    const emails = Array.isArray(rowData.senderEmails) ? rowData.senderEmails : [];
+    for (let i = 0; i < emails.length; i++) {
+      const hit = deepBySig.get(rowSig(emails[i], rowData.asunto));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function findPersistedForRow(rowData) {
+    if (!rowData) return null;
+    const primary = persistedVerdicts.get(rowSig(rowData.email, rowData.asunto));
+    if (primary) return primary;
+    const emails = Array.isArray(rowData.senderEmails) ? rowData.senderEmails : [];
+    for (let i = 0; i < emails.length; i++) {
+      const hit = persistedVerdicts.get(rowSig(emails[i], rowData.asunto));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function mergePersistedVerdict(reglas, persisted) {
+    if (!persisted || !reglas) return null;
+    if (reglas.trusted || reglas.blocked) return null;
+    const shouldUse = !!(persisted.iaVeredicto || (persisted.nivel && persisted.nivel !== 'verde') || (persisted.score || 0) > (reglas.score || 0));
+    if (!shouldUse) return null;
+    const score = Math.max(reglas.score || 0, Math.min(100, Number(persisted.score) || 0));
+    const th = ANALYZER.UMBRALES[settings.sensitivity] || ANALYZER.UMBRALES.balanced;
+    const level = score >= th.rojo ? 'rojo' : score >= th.amarillo ? 'amarillo' : (persisted.nivel || 'verde');
+    return {
+      final: Object.assign({}, reglas, {
+        score: score,
+        level: level,
+        reasons: (reglas.reasons && reglas.reasons.length) ? reglas.reasons : (level !== 'verde'
+          ? [{ regla: 'HISTORIAL_IA', puntos: score, texto: 'Detectado previamente al analizar este correo' + (persisted.iaCategoria ? ' (' + persisted.iaCategoria + ')' : '') + '.' }]
+          : [])
+      }),
+      ia: persisted.iaVeredicto ? {
+        estado: 'listo',
+        veredicto: persisted.iaVeredicto,
+        categoria: persisted.iaCategoria || '',
+        resumen: persisted.iaCategoria ? ('Veredicto previo IA: ' + persisted.iaCategoria) : 'Correo analizado previamente con NVIDIA IA.'
+      } : null
+    };
+  }
+
+  function resolveRowEntry(rowData, existing) {
+    const cachedDeep = findDeepForRow(rowData);
+    if (cachedDeep) {
+      const withRep = cachedDeep.domainRep
+        ? ANALYZER.combinarConReputacion(cachedDeep.reglas, cachedDeep.domainRep)
+        : cachedDeep.reglas;
+      const mergedFinal = ANALYZER.combinarConIA(withRep, cachedDeep.ia);
+      return {
+        rowData: rowData,
+        reglas: cachedDeep.reglas,
+        ia: cachedDeep.ia,
+        final: mergedFinal,
+        deepScanned: true,
+        isDeep: true
+      };
+    }
+
+    const reglas = runHeuristics(rowData);
+    if (existing && existing.ia && existing.ia.estado === 'listo') {
+      return {
+        rowData: rowData,
+        reglas: reglas,
+        ia: existing.ia,
+        final: ANALYZER.combinarConIA(reglas, existing.ia),
+        deepScanned: existing.deepScanned,
+        isDeep: existing.isDeep
+      };
+    }
+
+    const persisted = findPersistedForRow(rowData);
+    const hydrated = mergePersistedVerdict(reglas, persisted);
+    if (hydrated) {
+      return {
+        rowData: rowData,
+        reglas: reglas,
+        ia: hydrated.ia,
+        final: hydrated.final,
+        deepScanned: true,
+        isDeep: !!hydrated.ia || persisted.nivel !== 'verde'
+      };
+    }
+
+    return {
+      rowData: rowData,
+      reglas: reglas,
+      ia: existing ? existing.ia : null,
+      final: ANALYZER.combinarConIA(reglas, existing ? existing.ia : null),
+      deepScanned: existing ? existing.deepScanned : false,
+      isDeep: existing ? existing.isDeep : false
+    };
   }
 
   function sleep(ms) {
@@ -1929,8 +2015,8 @@
   }
 
   async function deepReadGmailRow(rowData, inboxHash) {
-    const sig = rowSig(rowData.email, rowData.asunto);
-    if (deepBySig.has(sig)) return deepBySig.get(sig).datos;
+    const cached = findDeepForRow(rowData);
+    if (cached && cached.datos && cached.datos.cuerpo) return cached.datos;
     if (!rowData.row || !rowData.row.isConnected) return null;
 
     // Clic real sobre el asunto de la fila para abrir el correo
@@ -1978,19 +2064,9 @@
   function buildCurrentInboxReport() {
     const rows = extractInboxRows();
     const items = rows.map(function (rowData) {
-      let entry = inboxCache.get(rowData.id);
-      const cachedDeep = deepBySig.get(rowSig(rowData.email, rowData.asunto));
-      if (cachedDeep) {
-        const mergedFinal = ANALYZER.combinarConIA(cachedDeep.reglas, cachedDeep.ia);
-        entry = { rowData: rowData, reglas: cachedDeep.reglas, ia: cachedDeep.ia, final: mergedFinal, deepScanned: true, isDeep: true };
-        inboxCache.set(rowData.id, entry);
-      } else if (!entry) {
-        const reglas = runHeuristics(rowData);
-        entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: false, isDeep: false };
-        inboxCache.set(rowData.id, entry);
-      } else {
-        entry.rowData = rowData;
-      }
+      const existing = inboxCache.get(rowData.id);
+      const entry = resolveRowEntry(rowData, existing);
+      inboxCache.set(rowData.id, entry);
       return entry;
     });
     let rojo = 0, amarillo = 0, verde = 0;
@@ -2108,10 +2184,12 @@
       let badgeAnchor = null;
       let email = '';
       let nombre = '';
+      let senderEmails = [];
       let asunto = '';
       let cuerpo = '';
       const adjuntos = [];
       let checkbox = null;
+      let threadId = '';
 
       if (IS_OUTLOOK) {
         senderEl = row.querySelector('span[title*="@"]') || row.querySelector('[aria-label*="@"]');
@@ -2121,6 +2199,7 @@
           const m = raw.match(EMAIL_RX);
           if (m) email = m[0].toLowerCase();
           nombre = (senderEl.textContent || raw).replace(email, '').trim();
+          if (email) senderEmails.push(email);
         }
         const texts = Array.from(row.querySelectorAll('span')).map(function (s) { return (s.textContent || '').trim(); })
           .filter(function (t) { return t.length > 3 && t !== nombre; });
@@ -2130,6 +2209,14 @@
       } else {
         // Gmail guarda copias ocultas del remitente en la fila: elegimos el span[email] REALMENTE visible
         const candidates = Array.from(row.querySelectorAll('td.yX span[email], .yW span[email], span.zF[email], span.yP[email], span[email]'));
+        const seenEmails = new Set();
+        candidates.forEach(function (s) {
+          const e = (s.getAttribute('email') || '').trim().toLowerCase();
+          if (e && !seenEmails.has(e)) {
+            seenEmails.add(e);
+            senderEmails.push(e);
+          }
+        });
         senderEl = candidates.find(function (s) {
           const r = s.getBoundingClientRect();
           return r.width > 0 && r.height > 0 && getComputedStyle(s).display !== 'none';
@@ -2152,14 +2239,22 @@
           if (t && /\.[a-z0-9]{2,6}$/i.test(t)) adjuntos.push({ nombre: t });
         });
         checkbox = row.querySelector('div[role="checkbox"]');
+        const thNode = row.matches('[data-legacy-thread-id], [data-thread-id]')
+          ? row
+          : row.querySelector('[data-legacy-thread-id], [data-thread-id]');
+        if (thNode) {
+          threadId = thNode.getAttribute('data-legacy-thread-id') || thNode.getAttribute('data-thread-id') || '';
+        }
       }
 
       if (!email || !senderEl) return;
-      const id = row.getAttribute('data-convid') || row.id || ('row_' + hashStr(email + '|' + asunto + '|' + idx));
+      const id = row.getAttribute('data-convid') || threadId || row.id || ('row_' + hashStr(email + '|' + normalizeSubject(asunto) + '|' + idx));
       out.push({
         id: id,
+        threadId: threadId,
         row: row,
         senderEl: senderEl,
+        senderEmails: senderEmails,
         badgeAnchor: badgeAnchor,
         checkbox: checkbox,
         email: email,
@@ -2290,21 +2385,11 @@
 
     rows.forEach(function (rowData) {
       let entry = inboxCache.get(rowData.id);
-      const cachedDeep = deepBySig.get(rowSig(rowData.email, rowData.asunto));
-      if (cachedDeep) {
-        const mergedFinal = ANALYZER.combinarConIA(cachedDeep.reglas, cachedDeep.ia);
-        entry = { rowData: rowData, reglas: cachedDeep.reglas, ia: cachedDeep.ia, final: mergedFinal, deepScanned: true, isDeep: true };
+      if (settings.autoScanInbox || findDeepForRow(rowData) || findPersistedForRow(rowData)) {
+        entry = resolveRowEntry(rowData, entry);
         inboxCache.set(rowData.id, entry);
-      } else if (settings.autoScanInbox) {
-        const reglas = runHeuristics(rowData);
-        if (!entry) {
-          entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: false, isDeep: false };
-          inboxCache.set(rowData.id, entry);
-        } else {
-          entry.rowData = rowData;
-          entry.reglas = reglas;
-          entry.final = ANALYZER.combinarConIA(reglas, entry.ia);
-        }
+      } else if (entry) {
+        entry.rowData = rowData;
       }
       if (entry && entry.final.level === 'rojo') highRiskEmails.add(rowData.email);
       if (settings.inboxHighlight) paintRowTag(rowData, entry);
@@ -2568,8 +2653,10 @@
           }
           const merged = fullData ? {
             id: rowData.id,
+            threadId: fullData.threadId || rowData.threadId || '',
             row: rowData.row,
             senderEl: rowData.senderEl,
+            senderEmails: rowData.senderEmails || [fullData.email || rowData.email],
             checkbox: rowData.checkbox,
             email: fullData.email || rowData.email,
             nombre: fullData.nombre || rowData.nombre,
@@ -2578,13 +2665,14 @@
             cuerpo: fullData.cuerpo || rowData.cuerpo,
             enlaces: fullData.enlaces || [],
             adjuntos: (fullData.adjuntos && fullData.adjuntos.length) ? fullData.adjuntos : rowData.adjuntos,
+            htmlSignals: fullData.htmlSignals || null,
             profundo: true
           } : Object.assign({ profundo: false, enlaces: [] }, rowData);
 
           const reglas = runHeuristics(merged);
           const entry = { rowData: merged, reglas: reglas, ia: null, final: reglas, deepScanned: true, isDeep: !!fullData };
           inboxCache.set(merged.id, entry);
-          if (fullData) deepBySig.set(sig, { datos: merged, reglas: reglas, ia: null });
+          if (fullData) saveDeepEntry(merged, reglas, null, null);
           allItems.push(entry);
         }
         await ensureBackInInbox(inboxHash);
@@ -2606,13 +2694,13 @@
             const dedupKey = 'p' + page + ':' + rowData.id;
             if (seenRowKeys.has(dedupKey)) return;
             seenRowKeys.add(dedupKey);
-            const sig = rowSig(rowData.email, rowData.asunto);
-            const cachedDeep = deepBySig.get(sig);
+            const cachedDeep = findDeepForRow(rowData);
             const dataToUse = cachedDeep ? Object.assign({}, rowData, {
               cuerpo: cachedDeep.datos.cuerpo,
               enlaces: cachedDeep.datos.enlaces,
               replyTo: cachedDeep.datos.replyTo,
               adjuntos: cachedDeep.datos.adjuntos,
+              htmlSignals: cachedDeep.datos.htmlSignals || null,
               profundo: true
             }) : rowData;
             const reglas = runHeuristics(dataToUse);
@@ -2693,8 +2781,8 @@
               if (mapa[it.scanId]) {
                 it.ia = mapa[it.scanId];
                 it.final = ANALYZER.combinarConIA(it.reglas, it.ia);
-                const sig = rowSig(it.rowData.email, it.rowData.asunto);
-                if (it.isDeep && deepBySig.has(sig)) deepBySig.get(sig).ia = it.ia;
+                saveDeepEntry(it.rowData, it.reglas, it.ia, null);
+                rememberPersistedVerdict(it.rowData, it.final);
               }
             });
           } else {
@@ -2741,6 +2829,7 @@
         else verde++;
 
         if (live) paintRowTag(live, it);
+        rememberPersistedVerdict(it.rowData, it.final);
         historyBatch.push({ datos: Object.assign({ clave: it.rowData.id }, it.rowData), res: it.final });
       });
       saveBatchToHistory(historyBatch);
@@ -2862,8 +2951,11 @@
       const reglas = runHeuristics(datos);
       entrada = { datos: datos, reglas: reglas, ia: null, chat: [], activeTab: 'resumen' };
       cache.set(datos.clave, entrada);
-      deepBySig.set(rowSig(datos.email, datos.asunto), { datos: datos, reglas: reglas, ia: null });
-      if (reglas.level === 'rojo') highRiskEmails.add(datos.email);
+      saveDeepEntry(datos, reglas, null, null);
+      if (reglas.level === 'rojo') {
+        highRiskEmails.add(datos.email);
+        rememberPersistedVerdict(datos, reglas);
+      }
       saveToHistory(datos, reglas);
     } else {
       entrada.datos.container = datos.container;
@@ -2962,6 +3054,23 @@
     trustedList = Array.isArray(r[KEYS.trusted]) ? r[KEYS.trusted] : [];
     knownSenders = (r[KEYS.knownSenders] && typeof r[KEYS.knownSenders] === 'object') ? r[KEYS.knownSenders] : {};
     (Array.isArray(r[KEYS.alertSeen]) ? r[KEYS.alertSeen] : []).forEach(function (c) { alertSeen.add(String(c)); });
+    (Array.isArray(r[KEYS.history]) ? r[KEYS.history] : []).forEach(function (h) {
+      if (!h || !h.email) return;
+      const sig = rowSig(h.email, h.asunto);
+      const prev = persistedVerdicts.get(sig);
+      if (!prev || (h.fecha || 0) >= (prev.fecha || 0)) {
+        persistedVerdicts.set(sig, {
+          email: String(h.email).trim().toLowerCase(),
+          asunto: String(h.asunto || '').trim(),
+          nivel: h.nivel || 'verde',
+          score: Number(h.score) || 0,
+          iaVeredicto: h.iaVeredicto || null,
+          iaCategoria: h.iaCategoria || null,
+          fecha: h.fecha || 0
+        });
+      }
+      if (h.nivel === 'rojo') highRiskEmails.add(String(h.email).trim().toLowerCase());
+    });
 
     try {
       chrome.storage.onChanged.addListener(function (changes, area) {
