@@ -304,7 +304,7 @@
         role: 'assistant',
         content: (!err && resp && resp.ok)
           ? resp.reply
-          : ('No pude responder: ' + ((resp && resp.error) || 'revisa tu conexión o clave API en Ajustes.'))
+          : ('No pude responder: ' + ((resp && resp.error) || 'revisa tu conexión a internet e intenta de nuevo.'))
       });
       renderBotChat();
     });
@@ -403,37 +403,25 @@
     $('hdr-ai-txt').textContent = txt;
   }
 
-  function checkAIStatus(customKey) {
+  function checkAIStatus() {
     const box = $('ai-status-box');
     box.className = 'ai-status-box';
-    box.textContent = 'Probando conexión con NVIDIA NIM…';
+    box.textContent = 'Probando conexión con el servidor seguro de SpyFox…';
 
-    chrome.runtime.sendMessage({ tipo: 'info-clave' }, function (info) {
-      if (!chrome.runtime.lastError && info) {
-        $('key-source-badge').textContent = info.source === 'supabase-proxy'
-          ? '(servidor seguro SpyFox · sin clave local)'
-          : info.source === 'local-env'
-            ? '(cargada desde .env local: ' + info.masked + ')'
-            : info.source === 'settings'
-              ? '(guardada: ' + info.masked + ')'
-              : '(sin configurar)';
-      }
-    });
-
-    if (settings.extensionEnabled === false && !customKey) {
+    if (settings.extensionEnabled === false) {
       box.className = 'ai-status-box is-err';
       box.textContent = 'SpyFox está apagado. Enciéndelo arriba para reanudar la protección.';
       updateHeaderAIPill(false, 'Apagado');
       return;
     }
 
-    if (!settings.aiEnabled && !customKey) {
+    if (!settings.aiEnabled) {
       box.textContent = 'IA en la nube pausada (solo heurísticas locales activas).';
       updateHeaderAIPill(false, 'IA Pausada');
       return;
     }
 
-    chrome.runtime.sendMessage({ tipo: 'estado-ia', apiKey: customKey || '' }, function (r) {
+    chrome.runtime.sendMessage({ tipo: 'estado-ia' }, function (r) {
       if (chrome.runtime.lastError || !r) {
         box.className = 'ai-status-box is-err';
         box.textContent = 'Error consultando el servicio de SpyFox.';
@@ -590,7 +578,7 @@
       checkAIStatus();
     });
   });
-  $('btn-test-ai').addEventListener('click', function () { checkAIStatus($('set-api-key').value); });
+  $('btn-test-ai').addEventListener('click', function () { checkAIStatus(); });
   $('set-ai-enabled').addEventListener('change', function () {
     saveSettings({ aiEnabled: $('set-ai-enabled').checked }, checkAIStatus);
   });
@@ -602,14 +590,6 @@
   });
   $('set-bot-model').addEventListener('change', function () {
     saveSettings({ botModel: $('set-bot-model').value });
-  });
-  $('form-api-key').addEventListener('submit', function (e) {
-    e.preventDefault();
-    const key = $('set-api-key').value.trim();
-    saveSettings({ aiApiKey: key }, function () {
-      $('set-api-key').value = '';
-      checkAIStatus();
-    });
   });
   $('set-sensitivity').addEventListener('change', function () {
     saveSettings({ sensitivity: $('set-sensitivity').value });

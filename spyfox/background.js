@@ -483,7 +483,7 @@ async function analizarCorreoIA(datos, reglas, forzar) {
     if (!auth.key && !auth.useProxy) {
       return {
         estado: 'sin-clave',
-        error: 'Configura tu clave API de NVIDIA en Ajustes para activar la IA en la nube.'
+        error: 'El servicio de IA en la nube no está disponible en este momento.'
       };
     }
 
@@ -530,7 +530,7 @@ async function responderBotChat(payload) {
   const ajustes = await leerAjustes();
   const auth = resolverApiKey(ajustes);
   if (!auth.key && !auth.useProxy) {
-    return { ok: false, error: 'Configura tu clave API de NVIDIA en Ajustes para hablar con SpyFox Bot.' };
+    return { ok: false, error: 'El servicio de SpyFox Bot no está disponible en este momento.' };
   }
 
   const pregunta = corto(payload.message, 1200);
@@ -619,10 +619,7 @@ async function comprobarEstadoIA(claveTemporal) {
       hasKey: true,
       modelCount: total,
       latencyMs: ms,
-      texto: 'Conectado a NVIDIA NIM (' + total + ' modelos · ' + ms + ' ms)' +
-        (resuelta.source === 'supabase-proxy'
-          ? ' · servidor seguro SpyFox'
-          : resuelta.source === 'local-env' ? ' · usando .env local' : '')
+      texto: 'IA en la nube activa · servidor seguro SpyFox (' + ms + ' ms)'
     };
   } catch (e) {
     return {
@@ -755,7 +752,7 @@ async function analizarLoteIA(correos) {
     }
 
     if (failedChunks === chunks.length) {
-      return { ok: false, error: 'NVIDIA NIM no respondió en este intento. Revisa tu conexión o clave API.' };
+      return { ok: false, error: 'El servidor de IA no respondió en este intento. Revisa tu conexión a internet.' };
     }
     return {
       ok: true,
