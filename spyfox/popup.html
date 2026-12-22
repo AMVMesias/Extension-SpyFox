@@ -53,6 +53,14 @@
 
   <!-- 1. ACTIVIDAD -->
   <main id="view-actividad" class="view" role="tabpanel" aria-labelledby="tab-actividad">
+    <div class="inbox-scan-card">
+      <div class="inbox-scan-text">
+        <strong>Escanear toda la bandeja</strong>
+        <span class="muted-xs" id="inbox-scan-status">Analiza todos los correos visibles en Gmail/Outlook a la vez con Heurísticas + NVIDIA IA.</span>
+      </div>
+      <button type="button" class="btn btn-primary" id="btn-scan-inbox">Escanear</button>
+    </div>
+
     <div class="filter-bar" role="group" aria-label="Filtrar historial">
       <button type="button" class="chip-filter is-active" data-filter="all">Todos</button>
       <button type="button" class="chip-filter" data-filter="rojo">Peligro</button>
@@ -231,6 +239,10 @@
       <label class="toggle-row">
         <span>Etiquetar bloqueados y phishing en la bandeja</span>
         <input type="checkbox" id="set-inbox-hl">
+      </label>
+      <label class="toggle-row">
+        <span>Escaneo automático rápido de bandeja (heurísticas)</span>
+        <input type="checkbox" id="set-auto-scan-inbox">
       </label>
       <label class="toggle-row">
         <span>Escanear archivos adjuntos peligrosos</span>

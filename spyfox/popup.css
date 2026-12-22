@@ -264,6 +264,30 @@ body {
 
 .view[hidden] { display: none; }
 
+/* Tarjeta de escaneo masivo de bandeja */
+.inbox-scan-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--accent-soft) 0%, var(--surface) 100%);
+}
+
+.inbox-scan-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inbox-scan-text strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
 /* Filtros */
 .filter-bar {
   display: flex;

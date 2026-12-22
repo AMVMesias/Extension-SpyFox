@@ -960,8 +960,156 @@
   border: 1px solid rgba(239, 68, 68, 0.4);
 }
 
+.spyfox-inbox-tag-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.spyfox-inbox-tag-safe {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.spyfox-inbox-tag {
+  cursor: pointer;
+}
+
 .spyfox-row-dimmed {
   opacity: 0.62 !important;
+}
+
+/* ===== Botón flotante de escaneo de bandeja ============================== */
+
+.spyfox-fab {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 2147482990;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px 9px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: var(--sf-font);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--sf-shadow);
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.spyfox-fab:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--sf-accent);
+}
+
+.spyfox-fab:disabled {
+  cursor: wait;
+  opacity: 0.92;
+}
+
+.spyfox-fab img {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  flex: none;
+}
+
+.spyfox-fab-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--sf-accent-soft);
+  color: var(--sf-accent);
+}
+
+.spyfox-fab-badge.is-danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+/* ===== Modal de reporte de bandeja completa ============================== */
+
+.spyfox-report-modal {
+  width: 560px;
+  max-width: 100%;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.spyfox-report-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.spyfox-rstat {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.spyfox-rstat strong {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.spyfox-rstat span {
+  font-size: 11px;
+  color: var(--sf-muted);
+}
+
+.spyfox-rstat.is-err strong { color: var(--sf-err); }
+.spyfox-rstat.is-warn strong { color: var(--sf-warn); }
+.spyfox-rstat.is-ok strong { color: var(--sf-ok); }
+
+.spyfox-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 330px;
+  overflow-y: auto;
+}
+
+.spyfox-report-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.spyfox-report-item.lv-rojo { border-color: var(--sf-err-border); background: var(--sf-err-bg); }
+.spyfox-report-item.lv-amarillo { border-color: var(--sf-warn-border); background: var(--sf-warn-bg); }
+
+.spyfox-report-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spyfox-report-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
 }
 
 /* ===== Toast de confirmación ============================================= */
@@ -969,7 +1117,7 @@
 .spyfox-toast {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 72px;
   z-index: 2147483020;
   padding: 10px 16px;
   border-radius: 10px;

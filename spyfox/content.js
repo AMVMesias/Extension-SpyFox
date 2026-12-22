@@ -201,7 +201,7 @@
 
   function applyThemeAll() {
     const theme = resolveTheme();
-    document.querySelectorAll('.spyfox-root, .spyfox-chip, .spyfox-tira, .spyfox-modal-fondo, .spyfox-toast').forEach(function (n) {
+    document.querySelectorAll('.spyfox-root, .spyfox-chip, .spyfox-tira, .spyfox-modal-fondo, .spyfox-toast, .spyfox-fab').forEach(function (n) {
       n.dataset.spyfoxTheme = theme;
     });
   }
@@ -1370,7 +1370,11 @@
     if (returnFocus && m.enlace && m.enlace.isConnected) m.enlace.focus({ preventScroll: true });
   }
 
-  // ===== Etiquetado en bandeja (Gmail + Outlook) ===========================
+  // ===== Escáner de bandeja completa (Gmail + Outlook) =====================
+
+  const inboxCache = new Map(); // rowId -> { rowData, reglas, ia, final, deepScanned }
+  let inboxScanning = false;
+  let lastInboxReport = null;
 
   function isEmailBlocked(email) {
     const dom = ANALYZER.dominioDeEmail(email);
@@ -1379,46 +1383,424 @@
     });
   }
 
-  function tagInboxRows() {
-    if (!settings.inboxHighlight) return;
+  function extractInboxRows() {
     const rows = IS_OUTLOOK
       ? Array.from(document.querySelectorAll('[role="option"][data-convid]'))
       : Array.from(document.querySelectorAll('tr.zA'));
 
-    rows.forEach(function (row) {
+    const out = [];
+    rows.forEach(function (row, idx) {
+      if (!row.isConnected || row.offsetParent === null) return;
       let senderEl = null;
       let email = '';
+      let nombre = '';
+      let asunto = '';
+      let cuerpo = '';
+      const adjuntos = [];
+      let checkbox = null;
+
       if (IS_OUTLOOK) {
         senderEl = row.querySelector('span[title*="@"]') || row.querySelector('[aria-label*="@"]');
         if (senderEl) {
-          const m = (senderEl.getAttribute('title') || senderEl.getAttribute('aria-label') || '').match(EMAIL_RX);
+          const raw = senderEl.getAttribute('title') || senderEl.getAttribute('aria-label') || '';
+          const m = raw.match(EMAIL_RX);
           if (m) email = m[0].toLowerCase();
+          nombre = (senderEl.textContent || raw).replace(email, '').trim();
         }
+        const texts = Array.from(row.querySelectorAll('span')).map(function (s) { return (s.textContent || '').trim(); })
+          .filter(function (t) { return t.length > 3 && t !== nombre; });
+        asunto = texts[0] || '';
+        cuerpo = texts.slice(1, 3).join(' ');
+        checkbox = row.querySelector('[role="checkbox"]');
       } else {
         senderEl = row.querySelector('span.zF[email], span.yP[email]');
-        if (senderEl) email = (senderEl.getAttribute('email') || '').toLowerCase();
-      }
-      if (!email || !senderEl) return;
-
-      const blocked = isEmailBlocked(email);
-      const danger = !blocked && highRiskEmails.has(email);
-      row.classList.toggle('spyfox-row-dimmed', blocked || danger);
-
-      let tag = row.querySelector('.spyfox-inbox-tag');
-      if (blocked || danger) {
-        const wantedCls = 'spyfox-inbox-tag ' + (blocked ? 'spyfox-inbox-tag-blocked' : 'spyfox-inbox-tag-danger');
-        const wantedTxt = blocked ? 'Bloqueado' : 'Phishing';
-        if (!tag) {
-          tag = el('span', wantedCls, wantedTxt);
-          senderEl.parentNode.insertBefore(tag, senderEl);
-        } else if (tag.textContent !== wantedTxt) {
-          tag.className = wantedCls;
-          tag.textContent = wantedTxt;
+        if (senderEl) {
+          email = (senderEl.getAttribute('email') || '').toLowerCase();
+          nombre = (senderEl.getAttribute('name') || senderEl.textContent || '').trim();
         }
-      } else if (tag) {
-        tag.remove();
+        const subjEl = row.querySelector('span.bog, span.bqe');
+        asunto = subjEl ? subjEl.textContent.trim() : '';
+        const snipEl = row.querySelector('span.y2');
+        cuerpo = snipEl ? snipEl.textContent.replace(/^\s*[-–—]\s*/, '').trim() : '';
+        row.querySelectorAll('.brc[title], .aZo [title]').forEach(function (a) {
+          const t = (a.getAttribute('title') || a.textContent || '').trim();
+          if (t && /\.[a-z0-9]{2,6}$/i.test(t)) adjuntos.push({ nombre: t });
+        });
+        checkbox = row.querySelector('div[role="checkbox"]');
       }
+
+      if (!email || !senderEl) return;
+      const id = row.getAttribute('data-convid') || row.id || ('row_' + hashStr(email + '|' + asunto + '|' + idx));
+      out.push({ id: id, row: row, senderEl: senderEl, checkbox: checkbox, email: email, nombre: nombre, asunto: asunto, cuerpo: cuerpo, adjuntos: adjuntos });
     });
+    return out;
+  }
+
+  function paintRowTag(rowData, entry) {
+    const row = rowData.row;
+    const senderEl = rowData.senderEl;
+    const res = entry ? entry.final : null;
+    const blocked = isEmailBlocked(rowData.email) || (res && res.blocked);
+    const level = blocked ? 'bloqueado' : (res ? res.level : (highRiskEmails.has(rowData.email) ? 'rojo' : ''));
+    const score = res ? res.score : 0;
+
+    row.classList.toggle('spyfox-row-dimmed', blocked || level === 'rojo');
+    let tag = row.querySelector('.spyfox-inbox-tag');
+
+    let cls = '';
+    let txt = '';
+    if (blocked) {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-blocked';
+      txt = 'Bloqueado';
+    } else if (level === 'rojo') {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-danger';
+      txt = score ? ('Phishing · ' + score) : 'Phishing';
+    } else if (level === 'amarillo') {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-warn';
+      txt = 'Revisar · ' + score;
+    } else if (entry && entry.deepScanned) {
+      cls = 'spyfox-inbox-tag spyfox-inbox-tag-safe';
+      txt = '✓ Seguro';
+    }
+
+    if (txt) {
+      if (!tag) {
+        tag = el('span', cls, txt);
+        tag.title = 'SpyFox: clic para ver reporte de bandeja';
+        tag.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (lastInboxReport) openInboxReportModal(lastInboxReport);
+          else scanEntireInbox(true);
+        });
+        senderEl.parentNode.insertBefore(tag, senderEl);
+      } else if (tag.textContent !== txt || tag.className !== cls) {
+        tag.className = cls;
+        tag.textContent = txt;
+      }
+    } else if (tag) {
+      tag.remove();
+    }
+  }
+
+  function updateInboxFab(rows) {
+    const hasOpenBody = !IS_OUTLOOK && findMessageBodies().length > 0;
+    const existing = document.getElementById('spyfox-inbox-fab');
+    if (!rows.length || hasOpenBody) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    let fab = existing;
+    if (!fab) {
+      fab = el('button', 'spyfox-root spyfox-fab');
+      fab.id = 'spyfox-inbox-fab';
+      fab.type = 'button';
+      fab.addEventListener('click', function () {
+        if (inboxScanning) return;
+        scanEntireInbox(true);
+      });
+      document.body.appendChild(fab);
+    }
+    fab.dataset.spyfoxTheme = resolveTheme();
+    fab.disabled = inboxScanning;
+
+    let threats = 0;
+    rows.forEach(function (r) {
+      const e = inboxCache.get(r.id);
+      if (isEmailBlocked(r.email) || (e && e.final.level === 'rojo') || highRiskEmails.has(r.email)) threats++;
+    });
+
+    const logo = document.createElement('img');
+    logo.src = assetUrl('icons/icon48.png');
+    logo.alt = 'SpyFox';
+
+    if (inboxScanning) {
+      fab.replaceChildren(el('span', 'spyfox-spinner'), el('span', '', 'Escaneando ' + rows.length + ' correos con IA…'));
+    } else {
+      const label = el('span', '', 'Escanear bandeja (' + rows.length + ')');
+      const badge = el('span', 'spyfox-fab-badge' + (threats > 0 ? ' is-danger' : ''),
+        threats > 0 ? (threats + (threats === 1 ? ' amenaza' : ' amenazas')) : 'IA');
+      fab.replaceChildren(logo, label, badge);
+    }
+  }
+
+  function tagInboxRows() {
+    const rows = extractInboxRows();
+    updateInboxFab(rows);
+    if (!settings.inboxHighlight && !settings.autoScanInbox) return;
+
+    rows.forEach(function (rowData) {
+      let entry = inboxCache.get(rowData.id);
+      if (settings.autoScanInbox) {
+        const reglas = runHeuristics(rowData);
+        if (!entry) {
+          entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: false };
+          inboxCache.set(rowData.id, entry);
+        } else {
+          entry.rowData = rowData;
+          entry.reglas = reglas;
+          entry.final = ANALYZER.combinarConIA(reglas, entry.ia);
+        }
+        if (entry.final.level === 'rojo') highRiskEmails.add(rowData.email);
+      }
+      if (settings.inboxHighlight) paintRowTag(rowData, entry);
+    });
+  }
+
+  function selectRowsInInbox(items) {
+    let count = 0;
+    items.forEach(function (it) {
+      const cb = it.rowData && it.rowData.checkbox;
+      if (!cb || !cb.isConnected) return;
+      const checked = cb.getAttribute('aria-checked') === 'true';
+      if (!checked) cb.click();
+      count++;
+    });
+    return count;
+  }
+
+  function openInboxReportModal(report) {
+    cerrarSuperpuesto(false);
+    cerrarModal(false);
+
+    const bg = el('div', 'spyfox-modal-fondo');
+    bg.dataset.spyfoxTheme = resolveTheme();
+    const dlg = el('div', 'spyfox-root spyfox-modal spyfox-report-modal');
+    dlg.dataset.spyfoxTheme = resolveTheme();
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+
+    const cab = el('div', 'spyfox-cab');
+    const logo = document.createElement('img');
+    logo.className = 'spyfox-brand-icon';
+    logo.src = assetUrl('icons/icon48.png');
+    cab.appendChild(logo);
+
+    const main = el('div', 'spyfox-cab-main');
+    main.appendChild(el('span', 'spyfox-badge ' + (report.rojo > 0 ? 'spyfox-badge-rojo' : report.amarillo > 0 ? 'spyfox-badge-amarillo' : 'spyfox-badge-verde'),
+      report.rojo > 0 ? (report.rojo + ' AMENAZAS DETECTADAS') : 'ESCANEO COMPLETADO'));
+    main.appendChild(el('div', 'spyfox-titulo', 'Escaneo de bandeja (' + report.total + ' correos)'));
+    main.appendChild(el('div', 'spyfox-cab-sub', report.motor
+      ? ('Heurísticas 2.0 + ' + report.motor + ' (' + (report.ms / 1000).toFixed(1) + 's)')
+      : 'Escaneo heurístico local'));
+    cab.appendChild(main);
+
+    const closeX = el('button', 'spyfox-close-x', '×');
+    closeX.type = 'button';
+    closeX.addEventListener('click', function () { cerrarModal(false); });
+    cab.appendChild(closeX);
+    dlg.appendChild(cab);
+
+    const body = el('div', 'spyfox-modal-body');
+
+    const stats = el('div', 'spyfox-report-stats');
+    [
+      { n: report.total, l: 'Total', c: '' },
+      { n: report.rojo, l: 'Peligro', c: 'is-err' },
+      { n: report.amarillo, l: 'Precaución', c: 'is-warn' },
+      { n: report.verde, l: 'Seguros', c: 'is-ok' }
+    ].forEach(function (s) {
+      const box = el('div', 'spyfox-rstat ' + s.c);
+      box.appendChild(el('strong', '', String(s.n)));
+      box.appendChild(el('span', '', s.l));
+      stats.appendChild(box);
+    });
+    body.appendChild(stats);
+
+    if (report.aiError) {
+      body.appendChild(el('div', 'spyfox-replyto-alert', 'Nota IA: ' + report.aiError + ' (se muestran resultados heurísticos).'));
+    }
+
+    const flagged = report.items.filter(function (it) { return it.final.level !== 'verde' || it.final.blocked; })
+      .sort(function (a, b) { return b.final.score - a.final.score; });
+
+    if (!flagged.length) {
+      body.appendChild(el('div', 'spyfox-ok-box', '✓ Excelente: no detectamos correos de phishing ni sospechosos entre los ' + report.total + ' correos visibles en tu bandeja.'));
+    } else {
+      body.appendChild(el('div', 'spyfox-sec-title', 'Correos que requieren atención (' + flagged.length + ')'));
+      const list = el('div', 'spyfox-report-list');
+      flagged.forEach(function (it) {
+        const card = el('div', 'spyfox-report-item lv-' + it.final.level);
+        const info = el('div', 'spyfox-report-info');
+        const top = el('div', 'spyfox-link-top');
+        top.appendChild(el('span', 'spyfox-link-host', it.rowData.asunto || '(sin asunto)'));
+        top.appendChild(el('span', 'spyfox-proto ' + (it.final.level === 'rojo' ? 'spyfox-proto-bad' : 'spyfox-proto-ok'),
+          (it.final.level === 'rojo' ? 'Peligro · ' : 'Revisar · ') + it.final.score));
+        info.appendChild(top);
+        info.appendChild(el('div', 'spyfox-sender-meta', (it.rowData.nombre ? it.rowData.nombre + ' · ' : '') + it.rowData.email));
+        const motivo = (it.ia && it.ia.resumen) || (it.final.reasons[0] && it.final.reasons[0].texto) || 'Señal sospechosa detectada.';
+        info.appendChild(el('div', 'spyfox-sender-meta', motivo));
+        card.appendChild(info);
+
+        const acts = el('div', 'spyfox-report-actions');
+        const openBtn = el('button', 'spyfox-btn spyfox-btn-xs', 'Abrir');
+        openBtn.type = 'button';
+        openBtn.addEventListener('click', function () {
+          cerrarModal(false);
+          if (it.rowData.row && it.rowData.row.isConnected) it.rowData.row.click();
+        });
+        acts.appendChild(openBtn);
+
+        if (!isEmailBlocked(it.rowData.email)) {
+          const blkBtn = el('button', 'spyfox-btn spyfox-btn-danger-soft spyfox-btn-xs', 'Bloquear');
+          blkBtn.type = 'button';
+          blkBtn.addEventListener('click', function () {
+            blkBtn.disabled = true;
+            blkBtn.textContent = 'Bloqueado ✓';
+            blockSenderOrDomain({ datos: Object.assign({ clave: it.rowData.id }, it.rowData), reglas: it.reglas, ia: it.ia }, false);
+          });
+          acts.appendChild(blkBtn);
+        }
+        card.appendChild(acts);
+        list.appendChild(card);
+      });
+      body.appendChild(list);
+    }
+
+    dlg.appendChild(body);
+
+    const foot = el('div', 'spyfox-footer');
+    const row = el('div', 'spyfox-actions-grid');
+    const redItems = report.items.filter(function (it) { return it.final.level === 'rojo' || it.final.blocked; });
+
+    if (redItems.length) {
+      const selBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Seleccionar ' + redItems.length + ' amenazas');
+      selBtn.type = 'button';
+      selBtn.addEventListener('click', function () {
+        const n = selectRowsInInbox(redItems);
+        cerrarModal(false);
+        showToast(n + ' correo(s) peligrosos seleccionados en tu bandeja.');
+      });
+      row.appendChild(selBtn);
+
+      const delAll = el('button', 'spyfox-btn spyfox-btn-danger', 'Eliminar amenazas');
+      delAll.type = 'button';
+      delAll.addEventListener('click', function () {
+        const n = selectRowsInInbox(redItems);
+        cerrarModal(false);
+        if (!n) { showToast('No se pudieron seleccionar las filas en esta vista.'); return; }
+        setTimeout(function () {
+          triggerNativeDelete(null);
+        }, 180);
+      });
+      row.appendChild(delAll);
+
+      const spamAll = el('button', 'spyfox-btn spyfox-btn-danger-soft', 'Enviar a Spam');
+      spamAll.type = 'button';
+      spamAll.addEventListener('click', function () {
+        const n = selectRowsInInbox(redItems);
+        cerrarModal(false);
+        if (!n) { showToast('No se pudieron seleccionar las filas en esta vista.'); return; }
+        setTimeout(function () {
+          triggerNativeSpam(null);
+        }, 180);
+      });
+      row.appendChild(spamAll);
+    }
+
+    const rescan = el('button', 'spyfox-btn', 'Re-escanear');
+    rescan.type = 'button';
+    rescan.addEventListener('click', function () { cerrarModal(false); scanEntireInbox(true); });
+    row.appendChild(rescan);
+
+    const closeBtn = el('button', 'spyfox-btn', 'Cerrar');
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', function () { cerrarModal(false); });
+    row.appendChild(closeBtn);
+
+    foot.appendChild(row);
+    dlg.appendChild(foot);
+    bg.appendChild(dlg);
+    document.body.appendChild(bg);
+    linkModal = { bg: bg, enlace: null };
+  }
+
+  async function scanEntireInbox(useAI) {
+    if (inboxScanning) return { ok: false, error: 'Ya hay un escaneo en curso.' };
+    const rows = extractInboxRows();
+    if (!rows.length) {
+      showToast('Abre tu bandeja de entrada (lista de correos) para escanear todos los mensajes.');
+      return { ok: false, error: 'No se ven correos en la lista de bandeja. Vuelve a Recibidos.' };
+    }
+
+    inboxScanning = true;
+    updateInboxFab(rows);
+    showToast('Escaneando ' + rows.length + ' correos de tu bandeja…');
+
+    const items = rows.map(function (rowData) {
+      const reglas = runHeuristics(rowData);
+      const entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: true };
+      inboxCache.set(rowData.id, entry);
+      return entry;
+    });
+
+    let motor = '';
+    let ms = 0;
+    let aiError = '';
+
+    if (useAI && settings.aiEnabled) {
+      const paraIA = items.filter(function (it) { return !it.reglas.trusted; }).map(function (it) {
+        return {
+          id: it.rowData.id,
+          nombre: it.rowData.nombre,
+          email: it.rowData.email,
+          asunto: it.rowData.asunto,
+          cuerpo: it.rowData.cuerpo,
+          adjuntos: it.rowData.adjuntos,
+          scoreHeuristico: it.reglas.score,
+          senales: it.reglas.reasons.map(function (r) { return r.texto; })
+        };
+      });
+      if (paraIA.length) {
+        const resp = await sendBG({ tipo: 'analizar-lote-ia', correos: paraIA });
+        if (resp && resp.ok) {
+          motor = resp.motor || 'NVIDIA NIM';
+          ms = resp.ms || 0;
+          const mapa = resp.resultados || {};
+          items.forEach(function (it) {
+            if (mapa[it.rowData.id]) {
+              it.ia = mapa[it.rowData.id];
+              it.final = ANALYZER.combinarConIA(it.reglas, it.ia);
+            }
+          });
+        } else {
+          aiError = (resp && resp.error) || 'No se pudo contactar a NVIDIA NIM';
+        }
+      }
+    }
+
+    let rojo = 0, amarillo = 0, verde = 0;
+    items.forEach(function (it) {
+      if (it.final.level === 'rojo' || it.final.blocked) {
+        rojo++;
+        highRiskEmails.add(it.rowData.email);
+      } else if (it.final.level === 'amarillo') {
+        amarillo++;
+      } else {
+        verde++;
+      }
+      paintRowTag(it.rowData, it);
+      saveToHistory(Object.assign({ clave: it.rowData.id }, it.rowData), it.final);
+    });
+
+    inboxScanning = false;
+    updateInboxFab(rows);
+
+    const report = { total: items.length, rojo: rojo, amarillo: amarillo, verde: verde, motor: motor, ms: ms, aiError: aiError, items: items };
+    lastInboxReport = report;
+    openInboxReportModal(report);
+
+    return {
+      ok: true,
+      total: report.total,
+      rojo: rojo,
+      amarillo: amarillo,
+      verde: verde,
+      motor: motor,
+      ms: ms,
+      aiError: aiError
+    };
   }
 
   // ===== Historial y estadísticas ==========================================
@@ -1555,6 +1937,8 @@
     clearTimeout(scanTimer);
     cerrarSuperpuesto(false);
     cerrarModal(false);
+    const fab = document.getElementById('spyfox-inbox-fab');
+    if (fab) fab.remove();
     window.removeEventListener('hashchange', onNavigate);
     document.removeEventListener('click', onGlobalClick, true);
     document.removeEventListener('auxclick', onGlobalClick, true);
@@ -1595,6 +1979,18 @@
           });
           tagInboxRows();
         }
+      });
+    } catch (_) {}
+
+    try {
+      chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
+        if (msg && msg.tipo === 'escanear-bandeja') {
+          scanEntireInbox(msg.conIA !== false)
+            .then(sendResponse)
+            .catch(function (e) { sendResponse({ ok: false, error: e.message || String(e) }); });
+          return true;
+        }
+        return false;
       });
     } catch (_) {}
 

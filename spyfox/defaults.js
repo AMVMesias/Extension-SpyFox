@@ -59,6 +59,7 @@
     linkShield: 'high',           // 'off' | 'high' | 'medium'
     autoAlertHighRisk: true,
     inboxHighlight: true,
+    autoScanInbox: true,
     scanAttachments: true
   };
 

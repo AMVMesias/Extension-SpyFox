@@ -399,6 +399,7 @@
     $('set-org-domain').value = settings.orgDomain || '';
     $('set-auto-alert').checked = !!settings.autoAlertHighRisk;
     $('set-inbox-hl').checked = !!settings.inboxHighlight;
+    $('set-auto-scan-inbox').checked = !!settings.autoScanInbox;
     $('set-scan-att').checked = !!settings.scanAttachments;
   }
 
@@ -515,8 +516,42 @@
   $('set-auto-alert').addEventListener('change', function () {
     saveSettings({ autoAlertHighRisk: $('set-auto-alert').checked });
   });
+  $('btn-scan-inbox').addEventListener('click', function () {
+    const btn = $('btn-scan-inbox');
+    const st = $('inbox-scan-status');
+    btn.disabled = true;
+    btn.textContent = 'Escaneando…';
+    st.textContent = 'Analizando todos los correos visibles en tu pestaña activa…';
+
+    chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.id) {
+        btn.disabled = false;
+        btn.textContent = 'Escanear';
+        st.textContent = 'Abre tu bandeja de Gmail u Outlook Web primero.';
+        return;
+      }
+      chrome.tabs.sendMessage(tab.id, { tipo: 'escanear-bandeja', conIA: true }, function (resp) {
+        btn.disabled = false;
+        btn.textContent = 'Escanear';
+        if (chrome.runtime.lastError || !resp) {
+          st.textContent = 'Abre Gmail u Outlook Web (en Recibidos) y recarga la pestaña si acabas de instalar SpyFox.';
+          return;
+        }
+        if (!resp.ok) {
+          st.textContent = resp.error || 'No se encontraron correos visibles en la bandeja.';
+          return;
+        }
+        st.textContent = 'Listo: ' + resp.total + ' analizados · ' + resp.rojo + ' peligro · ' + resp.amarillo + ' precaución · ' + resp.verde + ' seguros.';
+      });
+    });
+  });
+
   $('set-inbox-hl').addEventListener('change', function () {
     saveSettings({ inboxHighlight: $('set-inbox-hl').checked });
+  });
+  $('set-auto-scan-inbox').addEventListener('change', function () {
+    saveSettings({ autoScanInbox: $('set-auto-scan-inbox').checked });
   });
   $('set-scan-att').addEventListener('change', function () {
     saveSettings({ scanAttachments: $('set-scan-att').checked });
