@@ -54,18 +54,35 @@
   <!-- 1. ACTIVIDAD -->
   <main id="view-actividad" class="view" role="tabpanel" aria-labelledby="tab-actividad">
     <div class="inbox-scan-card">
-      <div class="inbox-scan-text">
-        <strong>Escanear toda la bandeja</strong>
-        <span class="muted-xs" id="inbox-scan-status">Analiza todos los correos visibles en Gmail/Outlook a la vez con Heurísticas + NVIDIA IA.</span>
+      <div class="inbox-scan-head">
+        <div class="inbox-scan-text">
+          <strong>Escanear bandeja completa</strong>
+          <span class="muted-xs" id="inbox-scan-status">Escanea varias páginas o lee el cuerpo y enlaces de cada correo.</span>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-scan-inbox">Escanear</button>
       </div>
-      <button type="button" class="btn btn-primary" id="btn-scan-inbox">Escanear</button>
+      <div class="inbox-scan-opts">
+        <select id="scan-mode" aria-label="Modo de escaneo">
+          <option value="deep" selected>Profundo (cuerpo + enlaces + IA)</option>
+          <option value="fast">Rápido (lista + asunto + IA)</option>
+        </select>
+        <select id="scan-pages" aria-label="Páginas a escanear">
+          <option value="1" selected>1 pág.</option>
+          <option value="2">2 págs.</option>
+          <option value="3">3 págs.</option>
+          <option value="5">5 págs.</option>
+        </select>
+      </div>
     </div>
 
-    <div class="filter-bar" role="group" aria-label="Filtrar historial">
-      <button type="button" class="chip-filter is-active" data-filter="all">Todos</button>
-      <button type="button" class="chip-filter" data-filter="rojo">Peligro</button>
-      <button type="button" class="chip-filter" data-filter="amarillo">Precaución</button>
-      <button type="button" class="chip-filter" data-filter="verde">Seguros</button>
+    <div class="filter-row">
+      <div class="filter-bar" role="group" aria-label="Filtrar historial">
+        <button type="button" class="chip-filter is-active" data-filter="all">Todos</button>
+        <button type="button" class="chip-filter" data-filter="rojo">Peligro</button>
+        <button type="button" class="chip-filter" data-filter="amarillo">Precaución</button>
+        <button type="button" class="chip-filter" data-filter="verde">Seguros</button>
+      </div>
+      <button type="button" class="sort-btn" id="btn-sort-history" title="Cambiar orden del historial">↑ Peligro</button>
     </div>
     <ul class="history-list" id="history-list"></ul>
     <div class="empty-box" id="history-empty">
@@ -87,10 +104,11 @@
     <div id="sub-chat" class="chat-panel">
       <div class="bot-banner">
         <img src="icons/bot-avatar.png" alt="SpyFox Bot" class="bot-avatar-lg">
-        <div>
+        <div class="bot-banner-info">
           <strong>SpyFox Bot</strong>
-          <p class="muted-xs">Asistente anti-phishing con NVIDIA NIM. Pregúntame sobre correos, mensajes o enlaces dudosos.</p>
+          <p class="muted-xs" id="popup-bot-ctx">Chat general anti-phishing con NVIDIA NIM.</p>
         </div>
+        <button type="button" class="btn btn-xs" id="btn-clear-chat" title="Reiniciar conversación y limpiar contexto">Limpiar</button>
       </div>
       <div class="chat-log" id="popup-chat-log"></div>
       <div class="quick-row" id="popup-quick-row">
@@ -135,6 +153,7 @@
     </div>
 
     <div id="sub-blocked">
+      <p class="list-explainer"><strong>Lista negra:</strong> cualquier correo de estos remitentes o dominios se marcará automáticamente en <strong>Peligro (Rojo)</strong> y se atenuará en tu bandeja.</p>
       <form class="inline-add" id="form-add-blocked">
         <input type="text" id="input-blocked" placeholder="correo@dom.com o dominio.com" autocomplete="off">
         <button type="submit" class="btn btn-danger">Bloquear</button>
@@ -146,6 +165,7 @@
     </div>
 
     <div id="sub-trusted" hidden>
+      <p class="list-explainer"><strong>Lista blanca:</strong> los correos de estos remitentes o dominios se marcarán siempre como <strong>Seguros</strong> para evitar falsas alarmas (ej. profesores, proveedores o bancos reales).</p>
       <form class="inline-add" id="form-add-trusted">
         <input type="text" id="input-trusted" placeholder="correo@dom.com o dominio.com" autocomplete="off">
         <button type="submit" class="btn btn-ok">Confiar</button>

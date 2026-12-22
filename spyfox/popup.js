@@ -35,8 +35,11 @@
   let blockedData = [];
   let trustedData = [];
   let activeFilter = 'all';
+  let sortMode = 'danger'; // 'danger' (rojo -> amarillo -> verde por puntaje) | 'recent'
+  let activeEmailContext = null; // contexto del correo abierto actualmente en Gmail/Outlook
+  let lastEmailClave = '';
   let botHistory = [
-    { role: 'assistant', content: '¡Hola! Soy SpyFox Bot. Pégame un correo, enlace o dime qué te llegó y te ayudo a detectar si es engaño.' }
+    { role: 'assistant', content: '¡Hola! Soy SpyFox Bot. Pégame un correo, enlace o pregúntame sobre el correo que tienes abierto.' }
   ];
   let botBusy = false;
 
@@ -91,6 +94,7 @@
       $('view-' + t).hidden = t !== name;
     });
     if (name === 'ajustes') checkAIStatus();
+    if (name === 'bot') syncActiveEmailForBot();
   }
   MAIN_TABS.forEach(function (t) {
     $('tab-' + t).addEventListener('click', function () { showTab(t); });
@@ -98,12 +102,26 @@
 
   // ===== Renderizado de Actividad y Listas =================================
 
+  const LEVEL_WEIGHT = { rojo: 3, amarillo: 2, verde: 1 };
+
   function renderHistory() {
     const ul = $('history-list');
     ul.replaceChildren();
-    const filtered = activeFilter === 'all'
-      ? historyData
-      : historyData.filter(function (h) { return h.nivel === activeFilter; });
+    const filtered = (activeFilter === 'all'
+      ? historyData.slice()
+      : historyData.filter(function (h) { return h.nivel === activeFilter; }));
+
+    if (sortMode === 'danger') {
+      filtered.sort(function (a, b) {
+        const wDiff = (LEVEL_WEIGHT[b.nivel] || 0) - (LEVEL_WEIGHT[a.nivel] || 0);
+        if (wDiff !== 0) return wDiff;
+        const sDiff = (Number(b.score) || 0) - (Number(a.score) || 0);
+        if (sDiff !== 0) return sDiff;
+        return (b.fecha || 0) - (a.fecha || 0);
+      });
+    } else {
+      filtered.sort(function (a, b) { return (b.fecha || 0) - (a.fecha || 0); });
+    }
 
     filtered.forEach(function (h) {
       const li = el('li', 'h-card');
@@ -223,6 +241,44 @@
     $('popup-chat-send').disabled = botBusy;
   }
 
+  function resetBotChat(customGreeting) {
+    botHistory = [{
+      role: 'assistant',
+      content: customGreeting || (activeEmailContext
+        ? ('Listo, conversación limpia. Estoy viendo el correo "' + (activeEmailContext.emailData.asunto || activeEmailContext.emailData.email) + '" (' + activeEmailContext.heuristicResult.score + '/100). ¿Qué quieres saber?')
+        : '¡Hola! Conversación limpia. Pégame cualquier correo, enlace o duda y lo analizamos juntos.')
+    }];
+    botBusy = false;
+    renderBotChat();
+  }
+
+  function syncActiveEmailForBot() {
+    const ctxLbl = $('popup-bot-ctx');
+    chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.id) {
+        if (lastEmailClave) { lastEmailClave = ''; activeEmailContext = null; resetBotChat(); }
+        if (ctxLbl) ctxLbl.textContent = 'Chat general anti-phishing con NVIDIA NIM.';
+        return;
+      }
+      chrome.tabs.sendMessage(tab.id, { tipo: 'correo-activo' }, function (resp) {
+        if (chrome.runtime.lastError || !resp || !resp.ok) {
+          if (lastEmailClave) { lastEmailClave = ''; activeEmailContext = null; resetBotChat(); }
+          if (ctxLbl) ctxLbl.textContent = 'Chat general anti-phishing (sin correo abierto).';
+          return;
+        }
+        activeEmailContext = resp;
+        if (ctxLbl) {
+          ctxLbl.textContent = 'Correo abierto: ' + (resp.emailData.asunto || resp.emailData.email);
+        }
+        if (lastEmailClave !== resp.clave) {
+          lastEmailClave = resp.clave;
+          resetBotChat();
+        }
+      });
+    });
+  }
+
   function askPopupBot(text) {
     if (botBusy || !text.trim()) return;
     const histToSend = botHistory.slice(-8);
@@ -230,11 +286,18 @@
     botBusy = true;
     renderBotChat();
 
-    chrome.runtime.sendMessage({
+    const payload = {
       tipo: 'bot-chat',
       message: text.trim(),
       history: histToSend
-    }, function (resp) {
+    };
+    if (activeEmailContext) {
+      payload.emailData = activeEmailContext.emailData;
+      payload.heuristicResult = activeEmailContext.heuristicResult;
+      payload.aiResult = activeEmailContext.aiResult;
+    }
+
+    chrome.runtime.sendMessage(payload, function (resp) {
       botBusy = false;
       const err = chrome.runtime.lastError;
       botHistory.push({
@@ -427,6 +490,16 @@
     });
   });
 
+  $('btn-sort-history').addEventListener('click', function () {
+    sortMode = sortMode === 'danger' ? 'recent' : 'danger';
+    $('btn-sort-history').textContent = sortMode === 'danger' ? '↑ Peligro' : '⏱ Recientes';
+    renderHistory();
+  });
+
+  $('btn-clear-chat').addEventListener('click', function () {
+    resetBotChat();
+  });
+
   $('btn-clear-history').addEventListener('click', function () {
     chrome.storage.local.remove([KEYS.history, KEYS.stats, KEYS.seen]);
   });
@@ -519,9 +592,15 @@
   $('btn-scan-inbox').addEventListener('click', function () {
     const btn = $('btn-scan-inbox');
     const st = $('inbox-scan-status');
+    const mode = $('scan-mode').value;
+    const pages = parseInt($('scan-pages').value, 10) || 1;
+    const deep = mode === 'deep';
+
     btn.disabled = true;
     btn.textContent = 'Escaneando…';
-    st.textContent = 'Analizando todos los correos visibles en tu pestaña activa…';
+    st.textContent = deep
+      ? ('Escaneo profundo en curso (' + pages + (pages > 1 ? ' págs.' : ' pág.') + '): leyendo cuerpo y enlaces…')
+      : ('Escaneando ' + pages + (pages > 1 ? ' páginas' : ' página') + ' con Heurísticas + NVIDIA IA…');
 
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
       const tab = tabs && tabs[0];
@@ -531,18 +610,19 @@
         st.textContent = 'Abre tu bandeja de Gmail u Outlook Web primero.';
         return;
       }
-      chrome.tabs.sendMessage(tab.id, { tipo: 'escanear-bandeja', conIA: true }, function (resp) {
+      chrome.tabs.sendMessage(tab.id, { tipo: 'escanear-bandeja', conIA: true, pages: pages, deep: deep }, function (resp) {
         btn.disabled = false;
         btn.textContent = 'Escanear';
         if (chrome.runtime.lastError || !resp) {
-          st.textContent = 'Abre Gmail u Outlook Web (en Recibidos) y recarga la pestaña si acabas de instalar SpyFox.';
+          st.textContent = 'Abre Gmail u Outlook Web (en Recibidos) y recarga la pestaña si acabas de actualizar SpyFox.';
           return;
         }
         if (!resp.ok) {
           st.textContent = resp.error || 'No se encontraron correos visibles en la bandeja.';
           return;
         }
-        st.textContent = 'Listo: ' + resp.total + ' analizados · ' + resp.rojo + ' peligro · ' + resp.amarillo + ' precaución · ' + resp.verde + ' seguros.';
+        st.textContent = 'Listo (' + (resp.deep ? 'Profundo' : 'Rápido') + ' · ' + (resp.pagesScanned || 1) + ' pág.): ' +
+          resp.total + ' correos · ' + resp.rojo + ' peligro · ' + resp.amarillo + ' precaución · ' + resp.verde + ' seguros.';
       });
     });
   });

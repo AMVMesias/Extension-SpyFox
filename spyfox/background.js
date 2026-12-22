@@ -457,25 +457,33 @@ async function analizarLoteIA(correos) {
   const { key } = resolverApiKey(ajustes);
   if (!key) return { ok: false, error: 'Falta clave API de NVIDIA en Ajustes.' };
 
-  const lista = Array.isArray(correos) ? correos.slice(0, 40) : [];
+  const lista = Array.isArray(correos) ? correos.slice(0, 150) : [];
   if (!lista.length) return { ok: true, resultados: {}, motor: '', ms: 0 };
 
-  const CHUNK_SIZE = 14;
+  const CHUNK_SIZE = 15;
   const mapa = {};
   let motorUsado = '';
   let totalMs = 0;
 
   for (let i = 0; i < lista.length; i += CHUNK_SIZE) {
     const chunk = lista.slice(i, i + CHUNK_SIZE).map(function (c) {
+      const links = (c.enlaces || []).slice(0, 5).map(function (e) {
+        const real = ANALYZER.urlReal((e && e.href) || '');
+        let host = '';
+        try { host = new URL(real).hostname.replace(/^www\./, ''); } catch (_) {}
+        return corto(limpiarTags((e && e.texto) || host), 40) + ' -> ' + (host || corto(real, 70));
+      });
       return {
         id: String(c.id || ''),
         nombre: corto(limpiarTags(c.nombre), 60),
         email: corto(limpiarTags(c.email), 90),
+        replyTo: c.replyTo ? corto(limpiarTags(c.replyTo), 80) : undefined,
         asunto: corto(limpiarTags(c.asunto), 120),
-        snippet: corto(limpiarTags(c.cuerpo), 180),
+        contenido: corto(limpiarTags(c.cuerpo), c.profundo ? 650 : 220),
+        enlaces: links.length ? links : undefined,
         adjuntos: (c.adjuntos || []).slice(0, 4).map(function (a) { return corto(a.nombre || a, 50); }),
         puntajeHeuristico: Number(c.scoreHeuristico) || 0,
-        senales: (c.senales || []).slice(0, 3).map(function (s) { return corto(s, 90); })
+        senales: (c.senales || []).slice(0, 4).map(function (s) { return corto(s, 100); })
       };
     });
 
@@ -486,8 +494,8 @@ async function analizarLoteIA(correos) {
 
     const resp = await llamarConFallback(key, ajustes.aiModel, messages, {
       temperature: 0.1,
-      maxTokens: 1400,
-      timeoutMs: 32000
+      maxTokens: 1600,
+      timeoutMs: 35000
     });
     motorUsado = nombreCortoModelo(resp.model);
     totalMs += resp.ms;

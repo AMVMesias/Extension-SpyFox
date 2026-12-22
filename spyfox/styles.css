@@ -674,6 +674,7 @@
 }
 
 .spyfox-proto-ok { background: var(--sf-ok-bg); color: var(--sf-ok); }
+.spyfox-proto-warn { background: var(--sf-warn-bg); color: var(--sf-warn); }
 .spyfox-proto-bad { background: var(--sf-err-bg); color: var(--sf-err); }
 
 .spyfox-link-url {
@@ -702,6 +703,26 @@
   flex-direction: column;
   gap: 10px;
   min-height: 260px;
+}
+
+.spyfox-chat-ctx {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  font-size: 11.5px;
+  color: var(--sf-muted);
+}
+
+.spyfox-chat-ctx span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .spyfox-chat-log {
@@ -1032,6 +1053,94 @@
 .spyfox-fab-badge.is-danger {
   background: #dc2626;
   color: #ffffff;
+}
+
+/* HUD de progreso en vivo para escaneo multipágina / profundo */
+.spyfox-scan-hud {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 2147483015;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--sf-accent);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: var(--sf-font);
+  box-shadow: var(--sf-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spyfox-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spyfox-hud-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.spyfox-hud-sub {
+  font-size: 12px;
+  color: var(--sf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spyfox-hud-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sf-surface-2);
+  overflow: hidden;
+}
+
+.spyfox-hud-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #f97316, #ea580c);
+  transition: width 0.25s ease;
+}
+
+/* Menú selector rápido sobre el FAB */
+.spyfox-scan-menu {
+  position: fixed;
+  right: 22px;
+  bottom: 72px;
+  z-index: 2147482995;
+  width: 300px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-bg);
+  color: var(--sf-text);
+  font-family: var(--sf-font);
+  box-shadow: var(--sf-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: spyfox-pop 0.14s ease-out;
+}
+
+.spyfox-scan-menu select {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--sf-border-strong);
+  background: var(--sf-surface);
+  color: var(--sf-text);
+  font-family: inherit;
+  font-size: 12.5px;
 }
 
 /* ===== Modal de reporte de bandeja completa ============================== */
