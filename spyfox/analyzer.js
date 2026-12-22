@@ -859,6 +859,12 @@
     const oficialOrg = org ? esDominioOficial(dominio, org) : false;
     const trustedDbInfo = buscarEnBaseConfiable(dominio);
     const plataformaOficial = oficialOrg || !!trustedDbInfo || esPlataformaOficial(dominio);
+    const userNormGlobal = normalizar(usuario).replace(/[^a-z0-9._-]/g, '');
+    const userTokensGlobal = userNormGlobal.split(/[._-]+/).filter(Boolean);
+    const esAliasSistema = ALIAS_SISTEMA_OFICIAL.some(function (al) {
+      return userNormGlobal === al || userTokensGlobal.includes(al) || userNormGlobal.startsWith(al + '-') || userNormGlobal.startsWith(al + '_');
+    });
+    const esCuentaRolOficial = !!(oficialOrg && esAliasSistema);
     const esNotifDesarrollo = plataformaOficial && PATRON_DEV_NOTIF.test((datos.asunto || '') + ' ' + (datos.cuerpo || '').slice(0, 250));
 
     if (estaConfiado && !estaBloqueado) {
@@ -1112,11 +1118,7 @@
         return nombreNorm && new RegExp('(^|[^a-z0-9])' + escaparRegex(a) + '([^a-z0-9]|$)').test(nombreNorm);
       });
       if (esDominioInstitucional && areaDetectada && (hablaDeAccesoOCuenta || urgencia.length > 0 || htmlSig.isBcc)) {
-        const userNorm = normalizar(usuario).replace(/[^a-z0-9._-]/g, '');
-        const userTokens = userNorm.split(/[._-]+/).filter(Boolean);
-        const esAliasSistema = ALIAS_SISTEMA_OFICIAL.some(function (al) {
-          return userNorm === al || userTokens.includes(al) || userNorm.startsWith(al + '-') || userNorm.startsWith(al + '_');
-        });
+        const userNorm = userNormGlobal;
         const comparteConNombre = palabras(nombre).some(function (p) {
           return p.length >= 4 && userNorm.includes(p);
         });
@@ -1130,8 +1132,12 @@
       }
     }
 
-    // 9j. Envío masivo en copia oculta (BCC) junto con aviso de cuenta bloqueada o urgencia
-    if (htmlSig.isBcc && !esNotifDesarrollo && (hablaDeAccesoOCuenta || urgencia.length > 0 || sensibles.length > 0)) {
+    // 9j. Envío masivo en copia oculta (BCC) junto con aviso de cuenta bloqueada o urgencia.
+    // Excluye comunicados rutinarios de cuentas de rol oficiales verificadas (ej. comunicacion@espe.edu.ec a lista institucional)
+    // siempre que NO hablen de cuenta bloqueada/credenciales ni traigan enlaces/adjuntos maliciosos.
+    const hayAlertaTecnicaPreBcc = reasons.length > 0;
+    const bccEsComunicadoOficial = esCuentaRolOficial && !hablaDeAccesoOCuenta && !sensibles.length && !hayAlertaTecnicaPreBcc;
+    if (htmlSig.isBcc && !esNotifDesarrollo && !bccEsComunicadoOficial && (hablaDeAccesoOCuenta || urgencia.length > 0 || sensibles.length > 0)) {
       sumar('ENVIO_BCC_ALERTA',
         'El mensaje fue enviado en copia oculta masiva (BCC) junto con un aviso de bloqueo o urgencia, patrón típico de campañas de phishing.',
         'identidad');
@@ -1154,7 +1160,7 @@
     // 11. Urgencia / coerción
     // En plataformas oficiales verificadas sin alertas técnicas ni avisos de cuenta bloqueada,
     // evitamos falsos positivos solo por palabras administrativas.
-    if (urgencia.length && !esNotifDesarrollo && (!plataformaOficial || hayAlertaTecnica || hablaDeAccesoOCuenta)) {
+    if (urgencia.length && !esNotifDesarrollo && !(esCuentaRolOficial && !hayAlertaTecnica && !hablaDeAccesoOCuenta && !sensibles.length) && (!plataformaOficial || hayAlertaTecnica || hablaDeAccesoOCuenta)) {
       sumar('URGENCIA',
         'Usa presión o urgencia para que actúes sin verificar: ' + listar(urgencia.slice(0, 4)) + '.',
         'contenido');
@@ -1214,6 +1220,7 @@
       trustedDbInfo: trustedDbInfo,
       hayAlertaTecnica: hayAlertaTecnica,
       esNotifDesarrollo: esNotifDesarrollo,
+      esCuentaRolOficial: esCuentaRolOficial,
       xaiPillars: xaiPillars,
       nistCueTip: nistCueTip,
       trackers: trackers,

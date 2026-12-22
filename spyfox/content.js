@@ -320,7 +320,8 @@
       imageOnlyHost: '',
       trackers: [],
       authFailed: false,
-      isBcc: false
+      isBcc: false,
+      bccText: ''
     };
     if (!bodyEl) return out;
 
@@ -416,13 +417,15 @@
       );
       if (authWarn) out.authFailed = true;
 
-      // Detectar "para bcc: mí" / "to bcc: me" / "cco:" en cualquier nodo de cabecera del mensaje
+      // Detectar "para bcc: mí" / "bcc: comunidad-espe" / "cco:" en cualquier nodo de cabecera del mensaje
       const recipNodes = container.querySelectorAll('.hb, .g2, .iw, .gE, [aria-label*="bcc" i], [aria-label*="cco" i]');
       for (let rIdx = 0; rIdx < recipNodes.length; rIdx++) {
         const rNode = recipNodes[rIdx];
-        const recipTxt = (rNode.textContent || '') + ' ' + (rNode.getAttribute('aria-label') || '');
-        if (/\b(bcc|cco)\s*:/i.test(recipTxt)) {
+        const recipTxt = ((rNode.textContent || '') + ' ' + (rNode.getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
+        const bm = recipTxt.match(/\b(?:bcc|cco)\s*:\s*([^,\n;]{1,60})/i);
+        if (bm) {
           out.isBcc = true;
+          out.bccText = bm[0].trim();
           break;
         }
       }
@@ -2291,9 +2294,9 @@
     } else if (level === 'amarillo') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-warn';
       txt = 'Revisar · ' + score;
-    } else if (entry && level === 'verde') {
+    } else if (entry && level === 'verde' && (entry.isDeep || (entry.ia && entry.ia.estado === 'listo'))) {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-safe';
-      txt = entry.isDeep || (entry.ia && entry.ia.estado === 'listo') ? '✓ Seguro' : '✓';
+      txt = '✓ Seguro';
     }
 
     if (txt) {
