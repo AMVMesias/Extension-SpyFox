@@ -2064,6 +2064,7 @@
     rows.forEach(function (row, idx) {
       if (!row.isConnected || row.offsetParent === null) return;
       let senderEl = null;
+      let badgeAnchor = null;
       let email = '';
       let nombre = '';
       let asunto = '';
@@ -2073,6 +2074,7 @@
 
       if (IS_OUTLOOK) {
         senderEl = row.querySelector('span[title*="@"]') || row.querySelector('[aria-label*="@"]');
+        badgeAnchor = senderEl;
         if (senderEl) {
           const raw = senderEl.getAttribute('title') || senderEl.getAttribute('aria-label') || '';
           const m = raw.match(EMAIL_RX);
@@ -2085,7 +2087,17 @@
         cuerpo = texts.slice(1, 3).join(' ');
         checkbox = row.querySelector('[role="checkbox"]');
       } else {
-        senderEl = row.querySelector('span.zF[email], span.yP[email]');
+        // Gmail guarda copias ocultas del remitente en la fila: elegimos el span[email] REALMENTE visible
+        const candidates = Array.from(row.querySelectorAll('td.yX span[email], .yW span[email], span.zF[email], span.yP[email], span[email]'));
+        senderEl = candidates.find(function (s) {
+          const r = s.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && getComputedStyle(s).display !== 'none';
+        }) || candidates[0] || null;
+
+        // Anclamos la etiqueta al contenedor visible de remitentes (.yW) para que nunca quede oculta
+        const yw = row.querySelector('td.yX .yW, .yW');
+        badgeAnchor = (yw && yw.getBoundingClientRect().width > 0) ? yw : (senderEl ? senderEl.parentNode : null);
+
         if (senderEl) {
           email = (senderEl.getAttribute('email') || '').toLowerCase();
           nombre = (senderEl.getAttribute('name') || senderEl.textContent || '').trim();
@@ -2103,7 +2115,18 @@
 
       if (!email || !senderEl) return;
       const id = row.getAttribute('data-convid') || row.id || ('row_' + hashStr(email + '|' + asunto + '|' + idx));
-      out.push({ id: id, row: row, senderEl: senderEl, checkbox: checkbox, email: email, nombre: nombre, asunto: asunto, cuerpo: cuerpo, adjuntos: adjuntos });
+      out.push({
+        id: id,
+        row: row,
+        senderEl: senderEl,
+        badgeAnchor: badgeAnchor,
+        checkbox: checkbox,
+        email: email,
+        nombre: nombre,
+        asunto: asunto,
+        cuerpo: cuerpo,
+        adjuntos: adjuntos
+      });
     });
     return out;
   }
@@ -2111,6 +2134,8 @@
   function paintRowTag(rowData, entry) {
     const row = rowData.row;
     const senderEl = rowData.senderEl;
+    const anchor = rowData.badgeAnchor || (senderEl && senderEl.parentNode);
+    if (!row || !anchor) return;
     const res = entry ? entry.final : null;
     const blocked = isEmailBlocked(rowData.email) || (res && res.blocked);
     const level = blocked ? 'bloqueado' : (res ? res.level : '');
@@ -2130,24 +2155,36 @@
     } else if (level === 'amarillo') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-warn';
       txt = 'Revisar · ' + score;
-    } else if (entry && entry.deepScanned) {
+    } else if (entry && level === 'verde') {
       cls = 'spyfox-inbox-tag spyfox-inbox-tag-safe';
-      txt = '✓ Seguro';
+      txt = entry.isDeep || (entry.ia && entry.ia.estado === 'listo') ? '✓ Seguro' : '✓';
     }
 
     if (txt) {
       if (!tag) {
         tag = el('span', cls, txt);
-        tag.title = 'SpyFox: clic para ver reporte de bandeja';
+        tag.title = entry && (entry.isDeep || (entry.ia && entry.ia.estado === 'listo'))
+          ? 'SpyFox: verificado con Heurísticas + IA (clic para ver reporte)'
+          : 'SpyFox: verificado con Heurísticas 2.5 (clic para ver reporte)';
         tag.addEventListener('click', function (ev) {
           ev.preventDefault();
           ev.stopPropagation();
           openInboxReportModal(lastInboxReport || buildCurrentInboxReport());
         });
-        senderEl.parentNode.insertBefore(tag, senderEl);
-      } else if (tag.textContent !== txt || tag.className !== cls) {
-        tag.className = cls;
-        tag.textContent = txt;
+        if (!IS_OUTLOOK && anchor.classList && anchor.classList.contains('yW')) {
+          anchor.insertBefore(tag, anchor.firstChild);
+        } else {
+          senderEl.parentNode.insertBefore(tag, senderEl);
+        }
+      } else {
+        if (tag.textContent !== txt || tag.className !== cls) {
+          tag.className = cls;
+          tag.textContent = txt;
+        }
+        // Si Gmail movió el DOM y la etiqueta quedó en un nodo oculto, reubicarla en el contenedor visible
+        if (!IS_OUTLOOK && anchor.classList && anchor.classList.contains('yW') && tag.parentNode !== anchor) {
+          anchor.insertBefore(tag, anchor.firstChild);
+        }
       }
     } else if (tag) {
       tag.remove();
@@ -2251,6 +2288,7 @@
 
     const bg = el('div', 'spyfox-modal-fondo');
     bg.dataset.spyfoxTheme = resolveTheme();
+    bg.addEventListener('click', function (ev) { if (ev.target === bg) cerrarModal(false); });
     const dlg = el('div', 'spyfox-root spyfox-modal spyfox-report-modal');
     dlg.dataset.spyfoxTheme = resolveTheme();
     dlg.setAttribute('role', 'dialog');
@@ -2264,7 +2302,7 @@
 
     const main = el('div', 'spyfox-cab-main');
     main.appendChild(el('span', 'spyfox-badge ' + (report.rojo > 0 ? 'spyfox-badge-rojo' : report.amarillo > 0 ? 'spyfox-badge-amarillo' : 'spyfox-badge-verde'),
-      report.rojo > 0 ? (report.rojo + ' AMENAZAS DETECTADAS') : 'ESCANEO COMPLETADO'));
+      report.rojo > 0 ? (report.rojo + (report.rojo === 1 ? ' AMENAZA DETECTADA' : ' AMENAZAS DETECTADAS')) : 'ESCANEO COMPLETADO'));
     main.appendChild(el('div', 'spyfox-titulo', 'Escaneo de bandeja (' + report.total + ' correos · ' + (report.pagesScanned || 1) + (report.pagesScanned > 1 ? ' págs.)' : ' pág.)')));
     main.appendChild(el('div', 'spyfox-cab-sub',
       (report.deep ? 'Escaneo profundo (cuerpo + enlaces)' : 'Escaneo rápido (lista + vista previa)') +
@@ -2373,7 +2411,7 @@
     const redItems = report.items.filter(function (it) { return it.final.level === 'rojo' || it.final.blocked; });
 
     if (redItems.length) {
-      const selBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Seleccionar ' + redItems.length + ' amenazas');
+      const selBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Seleccionar ' + redItems.length + (redItems.length === 1 ? ' amenaza' : ' amenazas'));
       selBtn.type = 'button';
       selBtn.addEventListener('click', function () {
         const n = selectRowsInInbox(redItems);
@@ -2586,9 +2624,10 @@
       let aiError = '';
 
       if (useAI && settings.aiEnabled && allItems.length) {
+        allItems.forEach(function (it, idx) { it.scanId = 's_' + idx; });
         const paraIA = allItems.filter(function (it) { return !it.reglas.trusted && !it.ia; }).map(function (it) {
           return {
-            id: it.rowData.id,
+            id: it.scanId,
             nombre: it.rowData.nombre,
             email: it.rowData.email,
             replyTo: it.rowData.replyTo || '',
@@ -2602,15 +2641,16 @@
           };
         });
         if (paraIA.length) {
-          updateScanHud('Analizando con NVIDIA NIM…', 'Evaluando ' + paraIA.length + ' correos con IA en la nube…', 88);
+          updateScanHud('Analizando con NVIDIA NIM…', 'Evaluando ' + paraIA.length + ' correos con IA en la nube…', 86);
           const resp = await sendBG({ tipo: 'analizar-lote-ia', correos: paraIA });
           if (resp && resp.ok) {
             motor = resp.motor || 'NVIDIA NIM';
             ms = resp.ms || 0;
+            if (resp.warning) aiError = resp.warning;
             const mapa = resp.resultados || {};
             allItems.forEach(function (it) {
-              if (mapa[it.rowData.id]) {
-                it.ia = mapa[it.rowData.id];
+              if (mapa[it.scanId]) {
+                it.ia = mapa[it.scanId];
                 it.final = ANALYZER.combinarConIA(it.reglas, it.ia);
                 const sig = rowSig(it.rowData.email, it.rowData.asunto);
                 if (it.isDeep && deepBySig.has(sig)) deepBySig.get(sig).ia = it.ia;
@@ -2622,30 +2662,47 @@
         }
       }
 
-      // Re-vincular filas vivas en la página actual para etiquetas y selección masiva
+      // Re-vincular TODAS las filas vivas (por id exacto primero, y luego por cola FIFO por firma sin sobrescribir duplicados)
       const liveNow = extractInboxRows();
-      const liveBySig = new Map();
-      liveNow.forEach(function (r) { liveBySig.set(rowSig(r.email, r.asunto), r); });
+      const liveById = new Map();
+      const liveQueuesBySig = new Map();
+      liveNow.forEach(function (r) {
+        liveById.set(r.id, r);
+        const s = rowSig(r.email, r.asunto);
+        if (!liveQueuesBySig.has(s)) liveQueuesBySig.set(s, []);
+        liveQueuesBySig.get(s).push(r);
+      });
+      const usedLiveIds = new Set();
 
       let rojo = 0, amarillo = 0, verde = 0;
+      const historyBatch = [];
       allItems.forEach(function (it) {
-        const live = liveBySig.get(rowSig(it.rowData.email, it.rowData.asunto));
+        let live = null;
+        if (liveById.has(it.rowData.id) && !usedLiveIds.has(it.rowData.id)) {
+          live = liveById.get(it.rowData.id);
+        } else {
+          const q = liveQueuesBySig.get(rowSig(it.rowData.email, it.rowData.asunto));
+          if (q) {
+            while (q.length && usedLiveIds.has(q[0].id)) q.shift();
+            if (q.length) live = q.shift();
+          }
+        }
         if (live) {
+          usedLiveIds.add(live.id);
           it.rowData.row = live.row;
           it.rowData.senderEl = live.senderEl;
+          it.rowData.badgeAnchor = live.badgeAnchor;
           it.rowData.checkbox = live.checkbox;
+          inboxCache.set(live.id, it);
         }
-        if (it.final.level === 'rojo' || it.final.blocked) {
-          rojo++;
-          highRiskEmails.add(it.rowData.email);
-        } else if (it.final.level === 'amarillo') {
-          amarillo++;
-        } else {
-          verde++;
-        }
+        if (it.final.level === 'rojo' || it.final.blocked) rojo++;
+        else if (it.final.level === 'amarillo') amarillo++;
+        else verde++;
+
         if (live) paintRowTag(live, it);
-        saveToHistory(Object.assign({ clave: it.rowData.id }, it.rowData), it.final);
+        historyBatch.push({ datos: Object.assign({ clave: it.rowData.id }, it.rowData), res: it.final });
       });
+      saveBatchToHistory(historyBatch);
 
       const report = {
         total: allItems.length,
@@ -2686,48 +2743,59 @@
 
   // ===== Historial y estadísticas ==========================================
 
-  function saveToHistory(datos, res) {
+  function saveBatchToHistory(entries) {
+    if (!Array.isArray(entries) || !entries.length) return Promise.resolve();
     return enqueue(async function () {
       const r = await readStorage([KEYS.history, KEYS.stats, KEYS.seen]);
       let history = Array.isArray(r[KEYS.history]) ? r[KEYS.history] : [];
       const stats = r[KEYS.stats] || { analyzed: 0, threats: 0, blockedActions: 0 };
       let seen = Array.isArray(r[KEYS.seen]) ? r[KEYS.seen] : [];
+      const seenMap = new Map(seen.map(function (v) { return [v[0], v[1]]; }));
+      const histMap = new Map(history.map(function (h) { return [h.clave, h]; }));
 
-      const isThreat = res.level !== 'verde';
-      const prev = seen.find(function (v) { return v[0] === datos.clave; });
-      if (!prev) {
-        stats.analyzed++;
-        if (isThreat) stats.threats++;
-        seen.push([datos.clave, res.level]);
-        if (seen.length > MAX_SEEN) seen = seen.slice(-MAX_SEEN);
-      } else if ((prev[1] !== 'verde') !== isThreat) {
-        stats.threats = Math.max(0, stats.threats + (isThreat ? 1 : -1));
-        prev[1] = res.level;
-      } else {
-        prev[1] = res.level;
-      }
-
-      history = history.filter(function (h) { return h.clave !== datos.clave; });
-      history.unshift({
-        clave: datos.clave,
-        nombre: datos.nombre,
-        email: datos.email,
-        asunto: datos.asunto,
-        nivel: res.level,
-        score: res.score,
-        provider: PROVIDER,
-        iaVeredicto: res.ia && res.ia.estado === 'listo' ? res.ia.veredicto : null,
-        iaCategoria: res.ia && res.ia.estado === 'listo' ? res.ia.categoria : null,
-        fecha: Date.now()
+      entries.forEach(function (pair) {
+        const datos = pair.datos;
+        const res = pair.res;
+        const isThreat = res.level !== 'verde';
+        if (!seenMap.has(datos.clave)) {
+          stats.analyzed++;
+          if (isThreat) stats.threats++;
+        } else {
+          const prevLevel = seenMap.get(datos.clave);
+          if ((prevLevel !== 'verde') !== isThreat) {
+            stats.threats = Math.max(0, stats.threats + (isThreat ? 1 : -1));
+          }
+        }
+        seenMap.set(datos.clave, res.level);
+        histMap.set(datos.clave, {
+          clave: datos.clave,
+          nombre: datos.nombre,
+          email: datos.email,
+          asunto: datos.asunto,
+          nivel: res.level,
+          score: res.score,
+          provider: PROVIDER,
+          iaVeredicto: res.ia && res.ia.estado === 'listo' ? res.ia.veredicto : null,
+          iaCategoria: res.ia && res.ia.estado === 'listo' ? res.ia.categoria : null,
+          fecha: Date.now()
+        });
       });
-      history = history.slice(0, MAX_HISTORY);
+
+      const mergedSeen = Array.from(seenMap.entries()).slice(-MAX_SEEN);
+      const mergedHist = Array.from(histMap.values())
+        .sort(function (a, b) { return (b.fecha || 0) - (a.fecha || 0); })
+        .slice(0, MAX_HISTORY);
 
       const patch = {};
-      patch[KEYS.history] = history;
+      patch[KEYS.history] = mergedHist;
       patch[KEYS.stats] = stats;
-      patch[KEYS.seen] = seen;
+      patch[KEYS.seen] = mergedSeen;
       await writeStorage(patch);
     });
+  }
+
+  function saveToHistory(datos, res) {
+    return saveBatchToHistory([{ datos: datos, res: res }]);
   }
 
   // ===== Escaneo y ciclo de vida ===========================================
@@ -2801,12 +2869,18 @@
     if (ev.type === 'click' && overlay && !overlay.nodo.contains(ev.target) && !overlay.chip.contains(ev.target)) {
       cerrarSuperpuesto(false);
     }
+    const scanMenu = document.getElementById('spyfox-scan-menu');
+    const fab = document.getElementById('spyfox-inbox-fab');
+    if (ev.type === 'click' && scanMenu && !scanMenu.contains(ev.target) && (!fab || !fab.contains(ev.target))) {
+      closeScanMenu();
+    }
   }
 
   function onGlobalKey(ev) {
     if (ev.code === 'Escape') {
       if (linkModal) { ev.preventDefault(); ev.stopPropagation(); cerrarModal(true); }
       else if (overlay) { ev.stopPropagation(); cerrarSuperpuesto(true); }
+      else if (document.getElementById('spyfox-scan-menu')) { ev.stopPropagation(); closeScanMenu(); }
     }
   }
 
