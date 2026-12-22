@@ -317,7 +317,8 @@
       imageOnlyLink: false,
       imageOnlyHost: '',
       trackers: [],
-      authFailed: false
+      authFailed: false,
+      isBcc: false
     };
     if (!bodyEl) return out;
 
@@ -404,7 +405,7 @@
     });
     out.trackers = Array.from(trackerHosts).slice(0, 8);
 
-    // 6. Señales visibles de fallo SPF/DKIM/TLS en Gmail / Outlook
+    // 6. Señales visibles de fallo SPF/DKIM/TLS y envío masivo en BCC (copia oculta) en Gmail / Outlook
     if (container) {
       const authWarn = container.querySelector(
         '[aria-label*="no pudo verificar" i], [aria-label*="couldn\'t verify" i], ' +
@@ -412,6 +413,17 @@
         'img[src*="cleardot"][alt*="no autenticado" i], [data-tooltip*="no pudo verificar" i]'
       );
       if (authWarn) out.authFailed = true;
+
+      // Detectar "para bcc: mí" / "to bcc: me" / "cco:" en cualquier nodo de cabecera del mensaje
+      const recipNodes = container.querySelectorAll('.hb, .g2, .iw, .gE, [aria-label*="bcc" i], [aria-label*="cco" i]');
+      for (let rIdx = 0; rIdx < recipNodes.length; rIdx++) {
+        const rNode = recipNodes[rIdx];
+        const recipTxt = (rNode.textContent || '') + ' ' + (rNode.getAttribute('aria-label') || '');
+        if (/\b(bcc|cco)\s*:/i.test(recipTxt)) {
+          out.isBcc = true;
+          break;
+        }
+      }
     }
 
     return out;

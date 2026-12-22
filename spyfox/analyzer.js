@@ -26,6 +26,8 @@
     ADJUNTO_CRITICO: 50,
     SUPLANTACION_MARCA: 45,
     DOMINIO_PARECIDO: 45,
+    ENLACE_LOGIN_EXTERNO: 45,
+    HOSTING_O_FORM_ABUSO: 45,
     PROMPT_INJECTION: 45,
     NOMBRE_ORG: 40,
     PUNYCODE_HOMOGRAFO: 40,
@@ -35,8 +37,10 @@
     BEC_MULTIPLE: 50,
     BEC_INGENIERIA_SOCIAL: 35,
     AUTENTICACION_FALLIDA: 35,
+    CUENTA_COMPROMETIDA: 30,
     DOMINIO_RECIEN_CREADO: 40,
     DOMINIO_JOVEN: 20,
+    ENVIO_BCC_ALERTA: 25,
     SIN_SPF_DMARC: 15,
     ENLACE_ENGANOSO: 30,
     CORREO_SOLO_IMAGEN: 30,
@@ -131,19 +135,89 @@
     'urgente', 'urgencia', 'inmediatamente', 'de inmediato', 'hasta las',
     'antes de las', 'último día', 'último aviso', 'perderás', 'perderá',
     'será suspendida', 'será suspendido', 'será bloqueada', 'será bloqueado',
-    'cuenta suspendida', 'cuenta bloqueada', 'acceso restringido',
+    'ha sido bloqueada', 'ha sido bloqueado', 'ha sido suspendida', 'ha sido suspendido',
+    'bloqueado temporalmente', 'bloqueada temporalmente', 'suspendido temporalmente', 'suspendida temporalmente',
+    'cuenta suspendida', 'cuenta bloqueada', 'buzón bloqueado', 'acceso restringido',
     '24 horas', '48 horas', 'hoy mismo', 'acción requerida', 'acción inmediata',
     'evitar el cierre', 'vence hoy', 'urgent', 'immediately', 'account suspended',
-    'action required', 'final notice', 'verify now'
+    'account locked', 'temporarily blocked', 'temporarily suspended',
+    'has been locked', 'has been suspended', 'action required', 'final notice', 'verify now'
   ];
 
   const FRASES_SENSIBLES = [
     'usuario y contraseña', 'contraseña', 'clave de acceso', 'clave', 'cédula',
     'código de verificación', 'código otp', 'pin de seguridad', 'token de seguridad',
+    'vuelva a iniciar sesión', 'vuelve a iniciar sesión', 'inicie sesión nuevamente',
+    'restablecer el acceso', 'recuperar el acceso', 'desbloquear su cuenta', 'desbloquear tu cuenta',
+    'acceso a su buzón', 'acceso a tu buzón', 'verificar su cuenta', 'verificar tu cuenta',
+    'reactivar su cuenta', 'reactivar tu cuenta',
     'pago', 'pagar', 'pague', 'transferencia', 'depósito', 'depositar',
     'comprobante', 'datos bancarios', 'número de cuenta', 'cvv',
     'tarjeta de crédito', 'tarjeta de débito', 'actualizar datos bancarios',
-    'confirmar identidad', 'password', 'verify your account', 'credit card', 'bank details'
+    'confirmar identidad', 'password', 'verify your account', 'sign in again',
+    'restore access', 'unlock your account', 'credit card', 'bank details'
+  ];
+
+  // Frases que afirman bloqueo de cuenta/buzón o exigen re-autenticación (base de ataques a cuentas comprometidas)
+  const FRASES_ACCESO_CUENTA = [
+    'cuenta bloqueada', 'ha sido bloqueada', 'ha sido bloqueado', 'bloqueado temporalmente',
+    'bloqueada temporalmente', 'cuenta suspendida', 'ha sido suspendida', 'ha sido suspendido',
+    'suspendido temporalmente', 'suspendida temporalmente', 'acceso restringido',
+    'buzón bloqueado', 'acceso a su buzón', 'acceso a tu buzón', 'restablecer el acceso',
+    'recuperar el acceso', 'vuelva a iniciar sesión', 'vuelve a iniciar sesión',
+    'inicie sesión nuevamente', 'desbloquear su cuenta', 'desbloquear tu cuenta',
+    'reactivar su cuenta', 'reactivar tu cuenta', 'verificar su cuenta', 'verificar tu cuenta',
+    'cuota de buzón', 'buzón lleno', 'caducará su contraseña', 'expirará su contraseña',
+    'account locked', 'account suspended', 'temporarily blocked', 'temporarily suspended',
+    'mailbox full', 'restore access', 'sign in again', 'unlock your account', 'verify your account'
+  ];
+
+  // Sitios de formularios gratuitos y hosting libre abusados en ataques LOTS (Living Off Trusted Sites)
+  const SITIOS_HOSTING_LIBRE = [
+    'forms.office.com', 'forms.gle', 'jotform.com', 'typeform.com', 'surveymonkey.com',
+    'tally.so', 'cognitoforms.com', 'wufoo.com', '123formbuilder.com', 'formstack.com',
+    'sites.google.com', 'weebly.com', 'wixsite.com', 'blogspot.com', 'wordpress.com',
+    'webnode.es', 'webnode.com', 'webnode.page', 'jimdofree.com', 'carrd.co', 'canva.site',
+    'notion.site', 'sway.office.com', 'sway.cloud.microsoft', 'firebaseapp.com', 'web.app',
+    'pages.dev', 'netlify.app', 'vercel.app', 'github.io', 'glitch.me', 'replit.app',
+    'ngrok-free.app', 'ngrok.io', 'trycloudflare.com', 'duckdns.org', '000webhostapp.com',
+    'infinityfreeapp.com', 'rf.gd', 'myportfolio.com', 'godaddysites.com', 'strikingly.com',
+    'yolasite.com', 'webflow.io', 'framer.website', 'bitrix24.site'
+  ];
+
+  // Proveedores legítimos de SSO/identidad (no cuentan como "enlace de login externo sospechoso")
+  const PROVEEDORES_SSO_OFICIALES = [
+    'login.microsoftonline.com', 'login.live.com', 'account.microsoft.com',
+    'accounts.google.com', 'myaccount.google.com', 'appleid.apple.com',
+    'okta.com', 'auth0.com', 'onelogin.com', 'duosecurity.com'
+  ];
+
+  // Nombres visibles de áreas oficiales frecuentemente usurpados cuando roban una cuenta personal/estudiantil
+  const NOMBRES_AREA_OFICIAL = [
+    'comunicacion social', 'comunicaciones', 'soporte tecnico', 'soporte', 'mesa de ayuda',
+    'helpdesk', 'help desk', 'sistemas', 'tecnologias de la informacion', 'seguridad informatica',
+    'seguridad', 'administrador', 'administracion', 'webmail', 'buzon', 'correo institucional',
+    'correo electronico', 'servicio tecnico', 'it support', 'it service', 'system administrator',
+    'account team', 'security team', 'recursos humanos', 'talento humano', 'rectorado',
+    'secretaria general', 'tesoreria', 'direccion de tecnologias', 'gestion documental',
+    'unidad de tecnologias', 'postmaster', 'administrador de correo'
+  ];
+
+  // Alias legítimos de cuentas de departamento/sistema (no son usuarios personales)
+  const ALIAS_SISTEMA_OFICIAL = [
+    'noreply', 'no-reply', 'no_reply', 'donotreply', 'do-not-reply', 'mailer', 'daemon',
+    'soporte', 'support', 'sistemas', 'comunicacion', 'comunicaciones', 'prensa', 'difusion',
+    'info', 'informacion', 'admin', 'administracion', 'administrador', 'webmaster', 'postmaster',
+    'security', 'seguridad', 'helpdesk', 'notificaciones', 'notifications', 'alertas', 'alerts',
+    'correo', 'mail', 'service', 'servicio', 'servicios', 'team', 'account', 'accounts',
+    'billing', 'facturacion', 'contacto', 'contact', 'rrhh', 'hr', 'talento', 'rectorado',
+    'secretaria', 'bienestar', 'tesoreria', 'ti', 'tic', 'tics', 'it', 'itservice', 'news',
+    'newsletter', 'boletin', 'marketing', 'ops', 'devops', 'system', 'auto', 'automated'
+  ];
+
+  const REDES_SOCIALES_FOOTER = [
+    'facebook.com', 'instagram.com', 'twitter.com', 'x.com', 'linkedin.com',
+    'youtube.com', 'tiktok.com', 'whatsapp.com', 't.me', 'telegram.org'
   ];
 
   const FRASES_PREMIO_EXTORSION = [
@@ -972,6 +1046,97 @@
         'enlaces');
     }
 
+    // 9h. Abuso de formularios/hosting gratuito (LOTS) o enlace de login/desbloqueo a un dominio externo
+    const frasesAcceso = buscarFrases(textoCompleto, FRASES_ACCESO_CUENTA);
+    const hablaDeAccesoOCuenta = frasesAcceso.length > 0;
+    const senderRoot = dominioRaiz(dominio);
+    if (!esNotifDesarrollo && (hablaDeAccesoOCuenta || sensibles.length > 0) && linksData.reporte.length) {
+      let formAbuso = null;
+      let loginExterno = null;
+      const enlacesNoSocial = linksData.reporte.filter(function (lr) {
+        const lrRoot = dominioRaiz(lr.host);
+        if (REDES_SOCIALES_FOOTER.some(function (s) { return mismoSitio(lr.host, s); })) return false;
+        if (/unsubscribe|darse de baja|baja|privacy|privacidad|pol[ií]tica|t[eé]rminos|terms/i.test(lr.texto + ' ' + lr.href)) return false;
+        return !!lrRoot;
+      });
+      enlacesNoSocial.forEach(function (lr) {
+        let pathname = '';
+        try { pathname = new URL(lr.href).pathname.toLowerCase(); } catch (_) {}
+        const esGoogleForm = lr.host === 'docs.google.com' && pathname.includes('/forms');
+        const esAirtableForm = lr.host === 'airtable.com' && /\/(shr|pag|app)/i.test(pathname);
+        const esHostingLibre = esGoogleForm || esAirtableForm || SITIOS_HOSTING_LIBRE.some(function (h) {
+          return lr.host === h || lr.host.endsWith('.' + h);
+        });
+        if (esHostingLibre) {
+          lr.status = 'danger';
+          if (!lr.flags.some(function (f) { return f.includes('formulario'); })) {
+            lr.flags.push('Formulario o página gratuita (' + lr.host + ') usada en un aviso de cuenta/credenciales');
+          }
+          if (!formAbuso) formAbuso = lr;
+          return;
+        }
+        // Si el correo habla de bloqueo/desbloqueo de cuenta y el enlace CTA apunta a un dominio raíz externo
+        if (!hablaDeAccesoOCuenta) return;
+        const lrRoot = dominioRaiz(lr.host);
+        const mismoQueRemitente = senderRoot && lrRoot === senderRoot;
+        const mismoQueOrg = org && esDominioOficial(lr.host, org);
+        const esSso = PROVEEDORES_SSO_OFICIALES.some(function (s) { return lr.host === s || lr.host.endsWith('.' + s); });
+        const esTrackerInocuo = esEspTracker(lr.host) && !urgencia.length;
+        const pareceCtaCuenta = enlacesNoSocial.length <= 3 ||
+          /cuenta|acceso|iniciar|login|sign\s*in|verific|desbloqu|restablec|activ|aqu[ií]|clic|portal|buz[oó]n|correo|continuar|actualizar|validar|confirm|mi\s+/i.test(lr.texto + ' ' + pathname);
+        if (!mismoQueRemitente && !mismoQueOrg && !esSso && !esTrackerInocuo && pareceCtaCuenta) {
+          lr.status = 'danger';
+          if (!lr.flags.some(function (f) { return f.includes('dominio ajeno'); })) {
+            lr.flags.push('Enlace de acceso/cuenta apunta a un dominio ajeno (' + lrRoot + ') distinto a ' + (senderRoot || 'la entidad'));
+          }
+          if (!loginExterno) loginExterno = { host: lr.host, root: lrRoot, texto: lr.texto };
+        }
+      });
+
+      if (formAbuso) {
+        sumar('HOSTING_O_FORM_ABUSO',
+          'Pide acceder o verificar tu cuenta usando un formulario/sitio gratuito ("' + formAbuso.host + '"), técnica clásica para robar contraseñas.',
+          'enlaces');
+      } else if (loginExterno) {
+        sumar('ENLACE_LOGIN_EXTERNO',
+          'Afirma que tu cuenta requiere acción o desbloqueo, pero el enlace "' + loginExterno.texto.slice(0, 40) + '" lleva al dominio externo "' + loginExterno.host + '" en lugar de ' + (senderRoot || 'la entidad oficial') + '.',
+          'enlaces');
+      }
+    }
+
+    // 9i. Cuenta institucional/corporativa comprometida (usuario personal haciéndose pasar por área oficial)
+    if (!esNotifDesarrollo && dominio && !PROVEEDORES_GRATUITOS.includes(dominio)) {
+      const esDominioInstitucional = oficialOrg || plataformaOficial || /\.(edu|ac|gob|gov)(\.[a-z]{2})?$/i.test(dominio);
+      const nombreNorm = normalizar(nombre);
+      const areaDetectada = NOMBRES_AREA_OFICIAL.find(function (a) {
+        return nombreNorm && new RegExp('(^|[^a-z0-9])' + escaparRegex(a) + '([^a-z0-9]|$)').test(nombreNorm);
+      });
+      if (esDominioInstitucional && areaDetectada && (hablaDeAccesoOCuenta || urgencia.length > 0 || htmlSig.isBcc)) {
+        const userNorm = normalizar(usuario).replace(/[^a-z0-9._-]/g, '');
+        const userTokens = userNorm.split(/[._-]+/).filter(Boolean);
+        const esAliasSistema = ALIAS_SISTEMA_OFICIAL.some(function (al) {
+          return userNorm === al || userTokens.includes(al) || userNorm.startsWith(al + '-') || userNorm.startsWith(al + '_');
+        });
+        const comparteConNombre = palabras(nombre).some(function (p) {
+          return p.length >= 4 && userNorm.includes(p);
+        });
+        const tieneDigitosPersonales = /[a-z]+\d+|\d+[a-z]+/i.test(userNorm);
+        const pareceUsuarioPersonal = !esAliasSistema && !comparteConNombre && (tieneDigitosPersonales || hablaDeAccesoOCuenta);
+        if (pareceUsuarioPersonal) {
+          sumar('CUENTA_COMPROMETIDA',
+            'Posible cuenta institucional comprometida: se presenta como "' + nombre + '" pero el remitente es la cuenta personal "' + email + '" enviando una alerta de cuenta.',
+            'identidad');
+        }
+      }
+    }
+
+    // 9j. Envío masivo en copia oculta (BCC) junto con aviso de cuenta bloqueada o urgencia
+    if (htmlSig.isBcc && !esNotifDesarrollo && (hablaDeAccesoOCuenta || urgencia.length > 0 || sensibles.length > 0)) {
+      sumar('ENVIO_BCC_ALERTA',
+        'El mensaje fue enviado en copia oculta masiva (BCC) junto con un aviso de bloqueo o urgencia, patrón típico de campañas de phishing.',
+        'identidad');
+    }
+
     // 10. Adjuntos peligrosos
     if (adjData.critico) {
       sumar('ADJUNTO_CRITICO',
@@ -987,9 +1152,9 @@
     const hayAlertaTecnica = reasons.length > 0;
 
     // 11. Urgencia / coerción
-    // En plataformas oficiales verificadas sin alertas técnicas (ej. notificaciones de GitHub, bancos reales),
-    // evitamos falsos positivos solo por palabras técnicas/administrativas.
-    if (urgencia.length && !esNotifDesarrollo && (!plataformaOficial || hayAlertaTecnica)) {
+    // En plataformas oficiales verificadas sin alertas técnicas ni avisos de cuenta bloqueada,
+    // evitamos falsos positivos solo por palabras administrativas.
+    if (urgencia.length && !esNotifDesarrollo && (!plataformaOficial || hayAlertaTecnica || hablaDeAccesoOCuenta)) {
       sumar('URGENCIA',
         'Usa presión o urgencia para que actúes sin verificar: ' + listar(urgencia.slice(0, 4)) + '.',
         'contenido');
@@ -997,7 +1162,7 @@
 
     // 12. Datos sensibles o dinero
     // En plataformas oficiales verificadas (ej. MathWorks restableciendo contraseña o GitHub PR con OTP)
-    // sin alertas técnicas de enlaces/Reply-To/adjuntos, solo alertamos si pide responder explícitamente con la clave.
+    // sin alertas técnicas de enlaces/Reply-To/adjuntos/cuenta comprometida, solo alertamos si pide responder explícitamente con la clave.
     if (sensibles.length && !esNotifDesarrollo) {
       if (!plataformaOficial || hayAlertaTecnica) {
         sumar('DATOS_SENSIBLES',
@@ -1161,13 +1326,10 @@
     }
     if (!puntos) return combinado;
 
-    // Protección contra falsos positivos de la IA en plataformas oficiales verificadas sin señales técnicas
-    // (ej. notificación oficial de GitHub mencionando "código OTP" en el título de un PR)
+    // Protección contra falsos positivos de la IA únicamente en notificaciones técnicas de desarrollo (PRs/commits/CI)
+    // sin señales técnicas; en cualquier otro correo (incluso de dominios oficiales comprometidos), la IA conserva todo su peso dinámico.
     if (resultado.esNotifDesarrollo && !resultado.hayAlertaTecnica) {
       return combinado;
-    }
-    if (resultado.plataformaOficial && !resultado.hayAlertaTecnica && resultado.score === 0) {
-      puntos = Math.min(puntos, PUNTOS.IA_SOSPECHOSO);
     }
 
     const etiqueta = ia.veredicto === 'phishing' ? 'Phishing detectado por IA' : 'Correo sospechoso según IA';

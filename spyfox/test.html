@@ -272,6 +272,30 @@
           cuerpo: 'Ver factura',
           htmlSignals: { hasEmbeddedForm: true, imageOnlyLink: true, imageOnlyHost: 'portal-externo.org' }
         }
+      },
+      {
+        titulo: '22. Cuenta institucional comprometida + BCC + enlace externo ("Tu cuenta ha sido bloqueada")',
+        esperado: 'rojo',
+        datos: {
+          org: 'espe.edu.ec',
+          nombre: 'Comunicación Social',
+          email: 'amde3@espe.edu.ec',
+          asunto: '📌Tu cuenta ha sido bloqueada durante 24 horas',
+          cuerpo: 'Estimado/a usuario/a: Por motivos de seguridad, se ha bloqueado temporalmente el acceso a su buzón de correo electrónico. Para restablecer el acceso a su cuenta de correo electrónico ESPE, vuelva a iniciar sesión haciendo clic en el siguiente enlace: MI CUENTA',
+          enlaces: [{ texto: 'MI CUENTA', href: 'https://forms.office.com/r/ejemplo123' }],
+          htmlSignals: { isBcc: true }
+        }
+      },
+      {
+        titulo: '23. MathWorks oficial restableciendo contraseña (cero falso positivo)',
+        esperado: 'verde',
+        datos: {
+          nombre: 'MathWorks',
+          email: 'noreply@account.mathworks.com',
+          asunto: 'Restablecimiento de contraseña de MathWorks',
+          cuerpo: 'Recibimos una solicitud para restablecer tu contraseña de MathWorks.',
+          enlaces: [{ texto: 'Restablecer contraseña', href: 'https://email.account.mathworks.com/reset/abc' }]
+        }
       }
     ];
 
