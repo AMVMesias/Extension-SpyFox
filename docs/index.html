@@ -143,8 +143,8 @@
           <h3>Abre tus extensiones</h3>
           <p>Copia el enlace de tu navegador (<strong class="js-browser-name">Chrome</strong>), abre una pestaña nueva (<kbd class="js-kbd-newtab">Ctrl+T</kbd>), pega (<kbd class="js-kbd-paste">Ctrl+V</kbd>) y pulsa <kbd>Enter</kbd>. Luego activa <strong>Modo de desarrollador</strong>.</p>
           <div class="copy-box">
-            <button type="button" class="copy-link-btn js-copy-ext" title="Clic para copiar"><span class="js-ext-url">chrome://extensions</span></button>
-            <button type="button" class="btn btn-sm js-copy-ext">Copiar</button>
+            <a href="open-extensions.html" target="_blank" rel="noopener noreferrer" class="copy-link-btn js-open-ext" title="Copiar y abrir pestaña nueva"><span class="js-ext-url">chrome://extensions</span></a>
+            <a href="open-extensions.html" target="_blank" rel="noopener noreferrer" class="btn btn-sm js-open-ext">Abrir →</a>
           </div>
           <div class="copy-feedback js-copy-feedback" hidden>✓ ¡Copiado! Ahora pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd></div>
         </div>
@@ -196,8 +196,8 @@
             <strong>2. Abre las extensiones de <span class="js-browser-name">Chrome</span></strong>
             <p>Por seguridad del navegador, haz clic abajo para copiar la dirección y luego pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd>.</p>
             <div class="copy-box" style="margin-top:8px;">
-              <button type="button" class="copy-link-btn js-copy-ext" title="Clic para copiar"><span class="js-ext-url">chrome://extensions</span></button>
-              <button type="button" class="btn btn-primary btn-sm js-copy-ext">Copiar enlace</button>
+              <a href="open-extensions.html" target="_blank" rel="noopener noreferrer" class="copy-link-btn js-open-ext" title="Copiar y abrir pestaña nueva"><span class="js-ext-url">chrome://extensions</span></a>
+              <a href="open-extensions.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm js-open-ext">Copiar y abrir →</a>
             </div>
             <div class="copy-feedback js-copy-feedback" hidden>✓ ¡Copiado al portapapeles! Pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd></div>
           </div>
@@ -304,7 +304,7 @@
     modal.addEventListener('click', function (ev) { if (ev.target === modal) modal.hidden = true; });
     document.addEventListener('keydown', function (ev) { if (ev.code === 'Escape') modal.hidden = true; });
 
-    document.querySelectorAll('.js-copy-ext').forEach(function (btn) {
+    document.querySelectorAll('.js-copy-ext, .js-open-ext').forEach(function (btn) {
       btn.addEventListener('click', function () { copyExtUrl(btn); });
     });
   </script>

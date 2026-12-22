@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Abrir Extensiones — SpyFox 2.0</title>
+  <link rel="icon" type="image/png" href="assets/icon128.png">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body {
+      min-height: 100vh;
+      background: linear-gradient(180deg, #fff7ed 0%, #f8fafc 45%, #ffffff 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 20px 48px;
+    }
+    .up-pointer {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: #ea580c;
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 800;
+      box-shadow: 0 10px 24px rgba(234, 88, 12, 0.28);
+      animation: bounceUp 1.4s ease-in-out infinite;
+      margin-bottom: 24px;
+    }
+    @keyframes bounceUp {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
+    }
+    .guide-card {
+      width: 100%;
+      max-width: 560px;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 22px;
+      padding: 32px 30px;
+      box-shadow: 0 22px 54px rgba(15, 23, 42, 0.08);
+      text-align: center;
+    }
+    .guide-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .guide-brand img { width: 38px; height: 38px; border-radius: 10px; }
+    .guide-brand span { font-weight: 800; font-size: 19px; color: #0f172a; }
+    .guide-card h1 {
+      margin: 0 0 10px;
+      font-size: 25px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .guide-sub {
+      margin: 0 0 22px;
+      font-size: 15px;
+      color: #475569;
+    }
+    .url-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #f8fafc;
+      border: 1.5px solid #fed7aa;
+      margin-bottom: 14px;
+    }
+    .url-pill code {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 16px;
+      font-weight: 800;
+      color: #ea580c;
+    }
+    .shortcut-box {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      color: #15803d;
+      font-size: 14.5px;
+      font-weight: 700;
+      margin-bottom: 20px;
+    }
+    .mini-steps {
+      text-align: left;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      color: #334155;
+    }
+    .mini-steps ol {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="up-pointer">↑ Pega aquí arriba en la barra de direcciones</div>
+
+  <main class="guide-card">
+    <div class="guide-brand">
+      <img src="assets/icon128.png" alt="SpyFox">
+      <span>SpyFox 2.0</span>
+    </div>
+    <h1>Pega y abre tus extensiones de <span id="b-name">Chrome</span></h1>
+    <p class="guide-sub">
+      Por seguridad, los navegadores no permiten abrir páginas internas con un clic directo, pero ya copiamos la dirección exacta para ti:
+    </p>
+
+    <div class="url-pill">
+      <code id="b-url">chrome://extensions</code>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-recopy">Copiar de nuevo</button>
+    </div>
+
+    <div class="shortcut-box" id="copy-status">
+      ✓ Ya está copiado. Pulsa <kbd id="k-bar">Ctrl+L</kbd> → <kbd id="k-paste">Ctrl+V</kbd> → <kbd>Enter</kbd>
+    </div>
+
+    <div class="mini-steps">
+      <strong>Una vez dentro de Extensiones:</strong>
+      <ol>
+        <li>Activa <strong>Modo de desarrollador</strong> (arriba a la derecha).</li>
+        <li>Haz clic en <strong>Cargar descomprimida</strong> y elige la carpeta extraída de <code>spyfox-store-v2.0.0.zip</code>.</li>
+        <li>Abre o recarga tu pestaña de <strong>Gmail</strong> u <strong>Outlook</strong>.</li>
+      </ol>
+    </div>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="https://mail.google.com/" target="_blank" rel="noopener noreferrer">Abrir Gmail →</a>
+      <a class="btn" href="https://outlook.live.com/mail/" target="_blank" rel="noopener noreferrer">Abrir Outlook →</a>
+      <a class="btn" href="index.html">← Volver a SpyFox</a>
+    </div>
+  </main>
+
+  <script>
+    const ua = navigator.userAgent || '';
+    const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || ua);
+    const isEdge = /Edg\//i.test(ua);
+    const isOpera = /OPR\//i.test(ua);
+    const isBrave = !!(navigator.brave && navigator.brave.isBrave);
+    const browserName = isEdge ? 'Edge' : isOpera ? 'Opera' : isBrave ? 'Brave' : 'Chrome';
+    const extUrl = isEdge ? 'edge://extensions' : isOpera ? 'opera://extensions' : isBrave ? 'brave://extensions' : 'chrome://extensions';
+
+    document.getElementById('b-name').textContent = browserName;
+    document.getElementById('b-url').textContent = extUrl;
+    if (isMac) {
+      document.getElementById('k-bar').textContent = '⌘+L';
+      document.getElementById('k-paste').textContent = '⌘+V';
+    }
+
+    const btn = document.getElementById('btn-recopy');
+    function doCopy(showBtnFeedback) {
+      const done = function () {
+        if (showBtnFeedback) {
+          btn.textContent = '¡Copiado ✓!';
+          setTimeout(function () { btn.textContent = 'Copiar de nuevo'; }, 1800);
+        }
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(extUrl).then(done).catch(fallback);
+      } else {
+        fallback();
+      }
+      function fallback() {
+        const ta = document.createElement('textarea');
+        ta.value = extUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        ta.remove();
+        done();
+      }
+    }
+
+    btn.addEventListener('click', function () { doCopy(true); });
+    doCopy(false);
+  </script>
+</body>
+</html>
