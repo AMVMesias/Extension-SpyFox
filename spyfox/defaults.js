@@ -38,7 +38,8 @@
     blocked: 'spyfoxBlocked',
     trusted: 'spyfoxTrusted',
     alertSeen: 'spyfoxAlertSeen',
-    account: 'spyfoxAccount'
+    account: 'spyfoxAccount',
+    knownSenders: 'spyfoxKnownSenders'
   };
 
   const SENSITIVITY_THRESHOLDS = {

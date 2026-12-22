@@ -216,6 +216,61 @@
           cuerpo: 'SonarCloud Quality Gate passed for PR #165.',
           enlaces: [{ texto: 'View it on GitHub', href: 'https://github.com/AMVMesias/cpp-academic-integrity/pull/165' }]
         }
+      },
+      {
+        titulo: '17. Subdominio trampa (Brand-Nesting en dominio ajeno)',
+        esperado: 'rojo',
+        datos: {
+          nombre: 'Centro de Seguridad',
+          email: 'alertas@verificacion-segura.net',
+          asunto: 'Confirma tu cuenta',
+          cuerpo: 'Ingresa hoy mismo para evitar el cierre.',
+          enlaces: [{ texto: 'Ir a PayPal', href: 'https://paypal.com.cuenta-segura.verificacion-segura.net/login' }]
+        }
+      },
+      {
+        titulo: '18. Dominio aleatorio DGA (Entropía Shannon alta) + redirección abierta',
+        esperado: 'amarillo',
+        datos: {
+          nombre: 'Notificación',
+          email: 'info@k8x4m9q2p7w1z3.net',
+          asunto: 'Documento compartido',
+          cuerpo: 'Revisa el archivo adjunto aquí.',
+          enlaces: [{ texto: 'Abrir', href: 'https://sitio-normal.org/go?redirect=https://destino-externo.net/auth' }]
+        }
+      },
+      {
+        titulo: '19. Ofuscación Unicode Zero-Width (evasión de filtros)',
+        esperado: 'rojo',
+        datos: {
+          nombre: 'Soporte Técnico',
+          email: 'soporte@cuentas-web.org',
+          asunto: 'Aviso importante',
+          cuerpo: 'Por favor actualiza tu c\u200b\u200bo\u200bntraseña de inmediato.',
+          enlaces: []
+        }
+      },
+      {
+        titulo: '20. Fraude BEC sin enlaces (secreto + WhatsApp + tarjetas de regalo)',
+        esperado: 'rojo',
+        datos: {
+          nombre: 'Dirección General',
+          email: 'director.privado@gmail.com',
+          asunto: '¿Estás disponible?',
+          cuerpo: 'Estoy en una reunión, no llames. Respóndeme solo por WhatsApp y ayúdame comprando tarjetas de regalo urgente.',
+          enlaces: []
+        }
+      },
+      {
+        titulo: '21. Formulario incrustado + correo solo imagen (HTML Evasion)',
+        esperado: 'rojo',
+        datos: {
+          nombre: 'Aviso',
+          email: 'avisos@portal-externo.org',
+          asunto: 'Factura',
+          cuerpo: 'Ver factura',
+          htmlSignals: { hasEmbeddedForm: true, imageOnlyLink: true, imageOnlyHost: 'portal-externo.org' }
+        }
       }
     ];
 

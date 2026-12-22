@@ -503,6 +503,115 @@
   font-weight: 600;
 }
 
+/* Etiquetas de relación con remitente y privacidad */
+.spyfox-rel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.spyfox-rel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.spyfox-rel-pill.is-new { background: var(--sf-warn-bg); color: var(--sf-warn); border: 1px solid var(--sf-warn-border); }
+.spyfox-rel-pill.is-known { background: var(--sf-ok-bg); color: var(--sf-ok); border: 1px solid var(--sf-ok-border); }
+.spyfox-rel-pill.is-track { background: var(--sf-info-bg); color: var(--sf-info); }
+
+/* Desglose Explicable XAI por 4 pilares */
+.spyfox-xai-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.spyfox-xai-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--sf-surface-2);
+  gap: 2px;
+}
+
+.spyfox-xai-bar i { display: block; height: 100%; border-radius: 999px; }
+.spyfox-xai-bar i.p-id, .spyfox-xai-leg b.p-id { background: #f97316; }
+.spyfox-xai-bar i.p-url, .spyfox-xai-leg b.p-url { background: #ef4444; }
+.spyfox-xai-bar i.p-psy, .spyfox-xai-leg b.p-psy { background: #eab308; }
+.spyfox-xai-bar i.p-ai, .spyfox-xai-leg b.p-ai { background: #38bdf8; }
+
+.spyfox-xai-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.spyfox-xai-leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sf-text-2);
+}
+
+.spyfox-xai-leg b {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Micro-guía educativa NIST Phish Scale */
+.spyfox-nist-tip {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-border);
+  background: var(--sf-info-bg);
+  color: var(--sf-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Fricción activa CHI en modal de enlaces peligrosos */
+.spyfox-adv-box {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-err-border);
+  background: var(--sf-err-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spyfox-adv-box[hidden] { display: none; }
+
+.spyfox-adv-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sf-text);
+  cursor: pointer;
+}
+
+.spyfox-adv-check input {
+  margin-top: 2px;
+  accent-color: #dc2626;
+}
+
 /* Bloque IA NVIDIA NIM */
 .spyfox-ia-card {
   padding: 12px 13px;

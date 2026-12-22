@@ -145,12 +145,22 @@ function construirContextoCorreo(datos, reglas) {
     ? reglas.reasons.map(function (r) { return '- [+' + r.puntos + '] ' + r.texto; }).join('\n')
     : '- Ninguna alerta heurística previa.';
 
+  const hs = datos.htmlSignals || {};
+  const forense = [];
+  if (hs.hasEmbeddedForm) forense.push('FORMULARIO/INPUT DE CONTRASEÑA INCRUSTADO EN EL HTML');
+  if (hs.unsafeUriCount > 0) forense.push('ENLACES CON PROTOCOLO javascript:/data:');
+  if (hs.hiddenTextBlocks >= 2) forense.push('TEXTO OCULTO EN HTML (ofuscación antispam)');
+  if (hs.imageOnlyLink) forense.push('CORREO SOLO-IMAGEN CON ENLACE EXTERNO (' + (hs.imageOnlyHost || '') + ')');
+  if (hs.authFailed) forense.push('FALLO DE AUTENTICACIÓN SPF/DKIM O CIFRADO TLS');
+  if (datos.firstTimeSender) forense.push('PRIMER CONTACTO EXTERNO (remitente nunca visto antes)');
+
   return [
     '=== DATOS VERIFICADOS POR SPYFOX ===',
     '- Dominio del remitente: ' + (dominio || '(desconocido)') +
       (org ? (ANALYZER.esDominioOficial(dominio, org) ? ' [OFICIAL de ' + org + ']' : ' [EXTERNO a ' + org + ']') : '') +
       (esPlat ? ' [PLATAFORMA/SERVICIO OFICIAL RECONOCIDO]' : ''),
     datos.replyTo ? '- Reply-To detectado: ' + limpiarTags(datos.replyTo) : '- Reply-To: igual al remitente o no presente',
+    forense.length ? '- Señales forenses HTML/DOM: ' + forense.join(' | ') : '- Señales forenses HTML/DOM: sin anomalías',
     '- Puntaje heurístico previo: ' + (reglas ? reglas.score + '/100 (' + reglas.level + ')' : 'N/A'),
     '- Señales heurísticas detectadas:\n' + senalesPrevias,
     '',

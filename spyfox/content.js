@@ -37,6 +37,7 @@
   let settings = DEFAULTS.mergeSettings(null);
   let blockedList = [];   // [{ value, type, name, date }]
   let trustedList = [];   // [{ value, type, date }]
+  let knownSenders = {};  // { email: { count, lastSeen } } — memoria de relación (BEC / Primer contacto)
   let highRiskEmails = new Set(); // remitentes que dieron rojo en esta sesión/historial
   let myAccount = '';
   let detectedOrg = '';
@@ -307,6 +308,113 @@
     return out;
   }
 
+  /** Extrae señales forenses del DOM/HTML: ofuscación, formularios incrustados, solo-imagen, rastreadores y fallos SPF/DKIM */
+  function extractHtmlSignals(bodyEl, container, texto, enlaces) {
+    const out = {
+      hasEmbeddedForm: false,
+      unsafeUriCount: 0,
+      hiddenTextBlocks: 0,
+      imageOnlyLink: false,
+      imageOnlyHost: '',
+      trackers: [],
+      authFailed: false
+    };
+    if (!bodyEl) return out;
+
+    // 1. Formularios o campos de contraseña incrustados directamente en el correo
+    if (bodyEl.querySelector('form, input[type="password"]')) {
+      out.hasEmbeddedForm = true;
+    }
+
+    // 2. URIs ejecutables inseguras (javascript: / data:text/html)
+    bodyEl.querySelectorAll('a[href], area[href]').forEach(function (a) {
+      const raw = (a.getAttribute('href') || '').trim().toLowerCase();
+      if (raw.startsWith('javascript:') || raw.startsWith('data:text/html') || raw.startsWith('vbscript:')) {
+        out.unsafeUriCount++;
+      }
+    });
+
+    // 3. Bloques de texto oculto para evadir filtros (font-size:0, opacity:0, visibility:hidden)
+    const spans = Array.from(bodyEl.querySelectorAll('span, p, div, font')).slice(0, 120);
+    for (let i = 0; i < spans.length; i++) {
+      const n = spans[i];
+      if (n.closest('.gmail_quote, .gmail_attr, .ajR, blockquote')) continue;
+      const ownText = Array.from(n.childNodes)
+        .filter(function (c) { return c.nodeType === 3; })
+        .map(function (c) { return c.nodeValue || ''; }).join('').trim();
+      if (ownText.length < 12) continue;
+      const st = getComputedStyle(n);
+      const fs = parseFloat(st.fontSize) || 12;
+      if (fs <= 1 || st.visibility === 'hidden' || parseFloat(st.opacity) === 0 ||
+          (st.color && st.backgroundColor && st.color === st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)')) {
+        out.hiddenTextBlocks++;
+        if (out.hiddenTextBlocks >= 3) break;
+      }
+    }
+
+    // 4. Correo "solo imagen" con enlace externo (técnica Text-in-Image evasion)
+    const imgs = Array.from(bodyEl.querySelectorAll('img'));
+    const linkedBigImg = imgs.find(function (im) {
+      const a = im.closest('a[href]');
+      if (!a) return false;
+      const r = im.getBoundingClientRect();
+      const w = r.width || Number(im.getAttribute('width')) || 0;
+      const h = r.height || Number(im.getAttribute('height')) || 0;
+      return w >= 120 && h >= 60;
+    });
+    if (linkedBigImg && String(texto || '').trim().length < 90) {
+      const real = ANALYZER.urlReal(linkedBigImg.closest('a[href]').href);
+      try {
+        const u = new URL(real);
+        const h = u.hostname.toLowerCase().replace(/^www\./, '');
+        if (h && !ANALYZER.esPlataformaOficial(h)) {
+          out.imageOnlyLink = true;
+          out.imageOnlyHost = h;
+        }
+      } catch (_) {}
+    }
+
+    // 5. Píxeles rastreadores de apertura (1x1 / beacons conocidos)
+    const trackerHosts = new Set();
+    const TRACKER_RX = /(\/open|\/track|\/pixel|\/beacon|mailtrack|mixmax|hubspot|sendgrid\.net\/wf\/open|list-manage\.com\/track|mailchimp|yesware|streak\.com|getnotify|bananatag|doubleclick)/i;
+    imgs.forEach(function (im) {
+      const src = im.getAttribute('src') || '';
+      if (!/^https?:\/\//i.test(src)) return;
+      const wAttr = Number(im.getAttribute('width'));
+      const hAttr = Number(im.getAttribute('height'));
+      const r = im.getBoundingClientRect();
+      const isTiny = (wAttr > 0 && wAttr <= 2 && hAttr > 0 && hAttr <= 2) ||
+        (r.width > 0 && r.width <= 2 && r.height > 0 && r.height <= 2);
+      if (isTiny || TRACKER_RX.test(src)) {
+        try {
+          const u = new URL(src);
+          let host = u.hostname.toLowerCase().replace(/^www\./, '');
+          // Si Gmail proxy (ci3.googleusercontent.com/meips/...#https://tracker...) incluye URL original tras '#'
+          const hashIdx = src.indexOf('#http');
+          if (hashIdx !== -1) {
+            try { host = new URL(src.slice(hashIdx + 1)).hostname.toLowerCase().replace(/^www\./, ''); } catch (_) {}
+          }
+          if (host && !host.endsWith('googleusercontent.com') && !host.endsWith('gstatic.com')) {
+            trackerHosts.add(host);
+          }
+        } catch (_) {}
+      }
+    });
+    out.trackers = Array.from(trackerHosts).slice(0, 8);
+
+    // 6. Señales visibles de fallo SPF/DKIM/TLS en Gmail / Outlook
+    if (container) {
+      const authWarn = container.querySelector(
+        '[aria-label*="no pudo verificar" i], [aria-label*="couldn\'t verify" i], ' +
+        '[aria-label*="no cifr" i], [aria-label*="did not encrypt" i], ' +
+        'img[src*="cleardot"][alt*="no autenticado" i], [data-tooltip*="no pudo verificar" i]'
+      );
+      if (authWarn) out.authFailed = true;
+    }
+
+    return out;
+  }
+
   function extractEmailData(bodyEl) {
     const container = getMessageContainer(bodyEl);
     if (!container) return null;
@@ -359,6 +467,7 @@
     });
     const adjuntos = extractAttachments(container);
     const replyTo = extractReplyTo(container);
+    const htmlSignals = extractHtmlSignals(bodyEl, container, cuerpo, enlaces);
 
     const msgId = container.getAttribute('data-message-id') ||
       container.getAttribute('data-legacy-message-id') || '';
@@ -374,6 +483,7 @@
       cuerpo: cuerpo,
       enlaces: enlaces,
       adjuntos: adjuntos,
+      htmlSignals: htmlSignals,
       anchor: anchor,
       container: container
     };
@@ -636,6 +746,8 @@
   // ===== Análisis (Heurísticas 2.0 + NVIDIA NIM) ===========================
 
   function runHeuristics(datos) {
+    const emailKey = String(datos.email || '').trim().toLowerCase();
+    const seenInfo = (emailKey && knownSenders[emailKey]) ? knownSenders[emailKey] : { count: 0 };
     return ANALYZER.analyzeEmail({
       nombre: datos.nombre,
       email: datos.email,
@@ -644,12 +756,31 @@
       cuerpo: datos.cuerpo,
       enlaces: datos.enlaces,
       adjuntos: datos.adjuntos,
+      htmlSignals: datos.htmlSignals || null,
+      senderHistory: seenInfo,
       org: activeOrg(),
       blocked: blockedList,
       trusted: trustedList,
       sensitivity: settings.sensitivity,
       scanAttachments: settings.scanAttachments
     });
+  }
+
+  function recordKnownSender(email, level) {
+    if (!email || level !== 'verde') return;
+    const e = String(email).trim().toLowerCase();
+    const cur = knownSenders[e] || { count: 0, lastSeen: 0 };
+    // Evitar incrementar múltiples veces en segundos para el mismo correo
+    if (Date.now() - cur.lastSeen < 15000) return;
+    knownSenders[e] = { count: cur.count + 1, lastSeen: Date.now() };
+    const keys = Object.keys(knownSenders);
+    if (keys.length > 400) {
+      keys.sort(function (a, b) { return (knownSenders[a].lastSeen || 0) - (knownSenders[b].lastSeen || 0); });
+      keys.slice(0, keys.length - 400).forEach(function (k) { delete knownSenders[k]; });
+    }
+    const patch = {};
+    patch[KEYS.knownSenders] = knownSenders;
+    writeStorage(patch);
   }
 
   function combinedResult(entrada) {
@@ -698,6 +829,8 @@
         cuerpo: entrada.datos.cuerpo,
         enlaces: entrada.datos.enlaces,
         adjuntos: entrada.datos.adjuntos,
+        htmlSignals: entrada.datos.htmlSignals || null,
+        firstTimeSender: !!(entrada.reglas && entrada.reglas.firstTimeSender),
         org: activeOrg()
       },
       reglas: {
@@ -714,6 +847,7 @@
       redrawEntry(entrada);
       if (entrada.ia.estado === 'listo') {
         saveToHistory(entrada.datos, finalRes);
+        recordKnownSender(entrada.datos.email, finalRes.level);
         tagInboxRows();
       }
     });
@@ -964,14 +1098,63 @@
     if (entrada.datos.nombre && entrada.datos.nombre.toLowerCase() !== entrada.datos.email) {
       card.appendChild(el('div', 'spyfox-sender-meta', 'Nombre visible: ' + entrada.datos.nombre));
     }
+
+    // Relación histórica con el remitente + Rastreadores (literatura BEC / Privacidad)
+    const relRow = el('div', 'spyfox-rel-row');
+    if (res.firstTimeSender) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-new', 'Primer contacto externo'));
+    } else if (res.senderSeenCount >= 2) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Remitente habitual (' + res.senderSeenCount + ')'));
+    } else if (res.plataformaOficial) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-known', 'Plataforma oficial'));
+    }
+    if (res.trackers && res.trackers.length) {
+      relRow.appendChild(el('span', 'spyfox-rel-pill is-track', '👁 ' + res.trackers.length + (res.trackers.length === 1 ? ' rastreador' : ' rastreadores')));
+    }
+    if (relRow.childElementCount) card.appendChild(relRow);
+
     if (entrada.datos.replyTo && ANALYZER.dominioDeEmail(entrada.datos.replyTo) !== res.dominio) {
       card.appendChild(el('div', 'spyfox-replyto-alert', '⚠ Si respondes, el correo irá a: ' + entrada.datos.replyTo));
     }
     senderSec.appendChild(card);
     body.appendChild(senderSec);
 
+    // 1b. Desglose Explicable XAI por Pilares (literatura SHAP / XAI)
+    const xp = res.xaiPillars;
+    const xaiSum = xp ? (xp.identidad + xp.enlacesHtml + xp.psicologia + xp.ia) : 0;
+    if (xaiSum > 0) {
+      const xaiBox = el('div', 'spyfox-xai-card');
+      xaiBox.appendChild(el('div', 'spyfox-sec-title', 'Desglose explicable del riesgo (XAI)'));
+      const bar = el('div', 'spyfox-xai-bar');
+      const segs = [
+        { k: 'identidad', lbl: 'Identidad', cls: 'p-id', v: xp.identidad },
+        { k: 'enlacesHtml', lbl: 'Enlaces/HTML', cls: 'p-url', v: xp.enlacesHtml },
+        { k: 'psicologia', lbl: 'Psicología/BEC', cls: 'p-psy', v: xp.psicologia },
+        { k: 'ia', lbl: 'IA NVIDIA', cls: 'p-ai', v: xp.ia }
+      ].filter(function (s) { return s.v > 0; });
+      const legend = el('div', 'spyfox-xai-legend');
+      segs.forEach(function (s) {
+        const pct = Math.max(8, Math.round((s.v / xaiSum) * 100));
+        const fill = el('i', s.cls);
+        fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        const item = el('span', 'spyfox-xai-leg');
+        item.appendChild(el('b', s.cls));
+        item.appendChild(document.createTextNode(s.lbl + ' ' + Math.round((s.v / xaiSum) * 100) + '%'));
+        legend.appendChild(item);
+      });
+      xaiBox.appendChild(bar);
+      xaiBox.appendChild(legend);
+      body.appendChild(xaiBox);
+    }
+
     // 2. IA NVIDIA NIM
     body.appendChild(buildIACard(entrada));
+
+    // 2b. Micro-guía educativa NIST Phish Scale (TN 2276)
+    if (res.nistCueTip) {
+      body.appendChild(el('div', 'spyfox-nist-tip', '💡 ' + res.nistCueTip));
+    }
 
     // 3. Señales heurísticas
     const sigSec = el('div');
@@ -1053,6 +1236,27 @@
       attSec.appendChild(wrap);
     }
     body.appendChild(attSec);
+
+    // Píxeles rastreadores de apertura (Privacidad)
+    const trk = res.trackers || [];
+    const trkSec = el('div');
+    trkSec.appendChild(el('div', 'spyfox-sec-title', 'Rastreadores de apertura (' + trk.length + ')'));
+    if (!trk.length) {
+      trkSec.appendChild(el('div', 'spyfox-empty', 'No se detectaron píxeles rastreadores de apertura en este correo.'));
+    } else {
+      const wrap = el('div', 'spyfox-item-list');
+      trk.forEach(function (host) {
+        const card = el('div', 'spyfox-link-card st-warn');
+        const top = el('div', 'spyfox-link-top');
+        top.appendChild(el('span', 'spyfox-link-host', host));
+        top.appendChild(el('span', 'spyfox-proto spyfox-proto-warn', 'Rastreador 1×1'));
+        card.appendChild(top);
+        card.appendChild(el('div', 'spyfox-sender-meta', 'Imagen invisible que notifica al remitente cuándo y dónde abriste este correo.'));
+        wrap.appendChild(card);
+      });
+      trkSec.appendChild(wrap);
+    }
+    body.appendChild(trkSec);
   }
 
   function renderBotTab(body, entrada, res) {
@@ -1169,6 +1373,8 @@
         cuerpo: entrada.datos.cuerpo,
         enlaces: entrada.datos.enlaces,
         adjuntos: entrada.datos.adjuntos,
+        htmlSignals: entrada.datos.htmlSignals || null,
+        firstTimeSender: !!(entrada.reglas && entrada.reglas.firstTimeSender),
         org: activeOrg()
       },
       heuristicResult: { score: res.score, level: res.level, reasons: entrada.reglas.reasons },
@@ -1495,15 +1701,50 @@
     const back = el('button', 'spyfox-btn spyfox-btn-primary', 'Volver al correo (Seguro)');
     back.type = 'button';
     back.addEventListener('click', function () { cerrarModal(true); });
-    const go = el('button', 'spyfox-btn', 'Abrir bajo mi riesgo');
-    go.type = 'button';
-    go.addEventListener('click', function () {
-      cerrarModal(false);
-      window.open(info.enlace.href, '_blank', 'noopener,noreferrer');
-    });
     row.appendChild(back);
-    row.appendChild(go);
-    foot.appendChild(row);
+
+    // Principio "Penny Gap" / Fricción activa (literatura CHI Usable Security: Egelman, Cranor & Hong)
+    // En riesgo alto, ocultamos el bypass detrás de confirmación explícita para evitar clics por hábito.
+    if (info.level === 'rojo') {
+      const advToggle = el('button', 'spyfox-btn', 'Opciones avanzadas ▾');
+      advToggle.type = 'button';
+      row.appendChild(advToggle);
+      foot.appendChild(row);
+
+      const advBox = el('div', 'spyfox-adv-box');
+      advBox.hidden = true;
+      const chkLbl = el('label', 'spyfox-adv-check');
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chkLbl.appendChild(chk);
+      chkLbl.appendChild(el('span', '', 'Entiendo que el destino real es "' + info.host + '" y podría robar mis contraseñas o datos.'));
+      advBox.appendChild(chkLbl);
+
+      const go = el('button', 'spyfox-btn spyfox-btn-danger-soft', 'Abrir enlace bajo mi riesgo');
+      go.type = 'button';
+      go.disabled = true;
+      chk.addEventListener('change', function () { go.disabled = !chk.checked; });
+      go.addEventListener('click', function () {
+        cerrarModal(false);
+        window.open(info.enlace.href, '_blank', 'noopener,noreferrer');
+      });
+      advBox.appendChild(go);
+      foot.appendChild(advBox);
+
+      advToggle.addEventListener('click', function () {
+        advBox.hidden = !advBox.hidden;
+        advToggle.textContent = advBox.hidden ? 'Opciones avanzadas ▾' : 'Ocultar avanzadas ▴';
+      });
+    } else {
+      const go = el('button', 'spyfox-btn', 'Abrir enlace de todos modos');
+      go.type = 'button';
+      go.addEventListener('click', function () {
+        cerrarModal(false);
+        window.open(info.enlace.href, '_blank', 'noopener,noreferrer');
+      });
+      row.appendChild(go);
+      foot.appendChild(row);
+    }
     dlg.appendChild(foot);
 
     bg.appendChild(dlg);
@@ -2594,10 +2835,11 @@
   }
 
   async function init() {
-    const r = await readStorage([KEYS.settings, KEYS.blocked, KEYS.trusted, KEYS.alertSeen, KEYS.history]);
+    const r = await readStorage([KEYS.settings, KEYS.blocked, KEYS.trusted, KEYS.alertSeen, KEYS.history, KEYS.knownSenders]);
     settings = DEFAULTS.mergeSettings(r[KEYS.settings]);
     blockedList = Array.isArray(r[KEYS.blocked]) ? r[KEYS.blocked] : [];
     trustedList = Array.isArray(r[KEYS.trusted]) ? r[KEYS.trusted] : [];
+    knownSenders = (r[KEYS.knownSenders] && typeof r[KEYS.knownSenders] === 'object') ? r[KEYS.knownSenders] : {};
     (Array.isArray(r[KEYS.alertSeen]) ? r[KEYS.alertSeen] : []).forEach(function (c) { alertSeen.add(String(c)); });
     (Array.isArray(r[KEYS.history]) ? r[KEYS.history] : []).forEach(function (h) {
       if (h && h.nivel === 'rojo' && h.email) highRiskEmails.add(h.email);
