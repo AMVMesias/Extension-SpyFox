@@ -57,6 +57,25 @@
     'proton.me', 'protonmail.com', 'gmx.com', 'zoho.com', 'aol.com', 'mail.com'
   ];
 
+  // Dominios oficiales de plataformas tecnológicas, desarrollo y servicios frecuentes
+  // (No desactivan reglas técnicas de enlaces/adjuntos/Reply-To, pero evitan falsos positivos por palabras clave)
+  const PLATAFORMAS_OFICIALES = [
+    'github.com', 'gitlab.com', 'bitbucket.org', 'sonarcloud.io', 'sonarsource.com',
+    'vercel.com', 'netlify.com', 'supabase.com', 'supabase.io', 'cloudflare.com',
+    'render.com', 'railway.app', 'heroku.com', 'digitalocean.com', 'fly.io',
+    'atlassian.com', 'atlassian.net', 'linear.app', 'notion.so', 'makenotion.com',
+    'figma.com', 'slack.com', 'discord.com', 'discordapp.com', 'zoom.us',
+    'stackoverflow.com', 'npmjs.com', 'pypi.org', 'docker.com', 'docker.io',
+    'nvidia.com', 'openai.com', 'anthropic.com', 'huggingface.co', 'kaggle.com',
+    'coursera.org', 'udemy.com', 'edx.org', 'duolingo.com', 'canva.com',
+    'stripe.com', 'linkedin.com', 'spotify.com', 'steampowered.com', 'epicgames.com',
+    'twitch.tv', 'redditmail.com', 'reddit.com', 'x.com', 'twitter.com',
+    'uber.com', 'airbnb.com', 'booking.com', 'pedidosya.com', 'rappi.com'
+  ];
+
+  // Patrones de notificaciones técnicas / desarrollo (PRs, commits, CI/CD, issues)
+  const PATRON_DEV_NOTIF = /(\[[\w.-]+\/[\w.-]+\]|PR\s*#\d+|pull request|\b(?:feat|fix|chore|refactor|docs|test|ci|build)\s*\([^)]+\)\s*:|merge branch|workflow run|sonarcloud|dependabot)/i;
+
   // Marcas y bancos frecuentemente suplantados (global + Latinoamérica / Ecuador)
   const MARCAS_CONOCIDAS = [
     { nombre: 'Google', keywords: ['google', 'gmail', 'google drive', 'google workspace'], dominios: ['google.com', 'accounts.google.com', 'youtube.com', 'gmail.com'] },
@@ -332,6 +351,17 @@
     });
   }
 
+  function esPlataformaOficial(dominio) {
+    const d = String(dominio || '').toLowerCase();
+    if (!d || PROVEEDORES_GRATUITOS.includes(d)) return false;
+    if (PLATAFORMAS_OFICIALES.some(function (p) { return mismoSitio(d, p); })) return true;
+    return MARCAS_CONOCIDAS.some(function (m) {
+      return m.dominios.some(function (md) {
+        return !PROVEEDORES_GRATUITOS.includes(md) && mismoSitio(d, md);
+      });
+    });
+  }
+
   function detectarMarcaSuplantada(nombre, usuario, dominio) {
     if (!dominio) return null;
     const textoRem = normalizar(nombre + ' ' + usuario);
@@ -531,6 +561,9 @@
 
     const estaConfiado = coincideLista(email, dominio, datos.trusted);
     const estaBloqueado = coincideLista(email, dominio, datos.blocked || datos.reportados);
+    const oficialOrg = org ? esDominioOficial(dominio, org) : false;
+    const plataformaOficial = oficialOrg || esPlataformaOficial(dominio);
+    const esNotifDesarrollo = plataformaOficial && PATRON_DEV_NOTIF.test((datos.asunto || '') + ' ' + (datos.cuerpo || '').slice(0, 250));
 
     if (estaConfiado && !estaBloqueado) {
       return {
@@ -539,11 +572,12 @@
         level: 'verde',
         trusted: true,
         blocked: false,
+        plataformaOficial: plataformaOficial,
         reasons: [],
         email: email,
         replyTo: replyTo,
         dominio: dominio,
-        oficial: org ? esDominioOficial(dominio, org) : false,
+        oficial: oficialOrg,
         org: org,
         sensitivity: sensitivity,
         linksReport: linksData.reporte,
@@ -661,22 +695,36 @@
         'adjuntos');
     }
 
+    // Señales técnicas verificables (independientes de palabras clave en el texto)
+    const hayAlertaTecnica = reasons.length > 0;
+
     // 11. Urgencia / coerción
-    if (urgencia.length) {
+    // En plataformas oficiales verificadas sin alertas técnicas (ej. notificaciones de GitHub, bancos reales),
+    // evitamos falsos positivos solo por palabras técnicas/administrativas.
+    if (urgencia.length && !esNotifDesarrollo && (!plataformaOficial || hayAlertaTecnica)) {
       sumar('URGENCIA',
         'Usa presión o urgencia para que actúes sin verificar: ' + listar(urgencia.slice(0, 4)) + '.',
         'contenido');
     }
 
     // 12. Datos sensibles o dinero
-    if (sensibles.length) {
-      sumar('DATOS_SENSIBLES',
-        'Solicita contraseñas, datos sensibles o dinero: ' + listar(sensibles.slice(0, 4)) + '.',
-        'contenido');
+    // En notificaciones técnicas/PRs (ej. "feat(auth): código OTP" desde notifications@github.com)
+    // o recibos/alertas legítimas desde dominios oficiales sin enlaces falsos, no disparar falsa alarma.
+    if (sensibles.length && !esNotifDesarrollo) {
+      if (!plataformaOficial || hayAlertaTecnica) {
+        sumar('DATOS_SENSIBLES',
+          'Solicita contraseñas, datos sensibles o dinero: ' + listar(sensibles.slice(0, 4)) + '.',
+          'contenido');
+      } else if (/(usuario y contraseña|contraseña|clave de acceso|cvv|pin de seguridad)/i.test(sensibles.join(' '))) {
+        // Incluso desde una cuenta oficial (p. ej. cuenta institucional comprometida), pedir contraseña explícitamente sí alerta
+        sumar('DATOS_SENSIBLES',
+          'Pide credenciales sensibles (' + listar(sensibles.slice(0, 3)) + '). Ninguna entidad legítima te pedirá tu contraseña por correo.',
+          'contenido');
+      }
     }
 
     // 13. Premios falsos o sextorsión/cripto
-    if (premios.length) {
+    if (premios.length && !esNotifDesarrollo) {
       sumar('PREMIO_O_EXTORSION',
         'Patrón frecuente de estafa de premios, becas falsas o extorsión: ' + listar(premios.slice(0, 3)) + '.',
         'contenido');
@@ -699,11 +747,14 @@
       level: level,
       trusted: false,
       blocked: estaBloqueado,
+      plataformaOficial: plataformaOficial,
+      hayAlertaTecnica: hayAlertaTecnica,
+      esNotifDesarrollo: esNotifDesarrollo,
       reasons: reasons,
       email: email,
       replyTo: replyTo,
       dominio: dominio,
-      oficial: org ? esDominioOficial(dominio, org) : false,
+      oficial: oficialOrg,
       org: org,
       sensitivity: sensitivity,
       linksReport: linksData.reporte,
@@ -731,6 +782,15 @@
     }
     if (!puntos) return combinado;
 
+    // Protección contra falsos positivos de la IA en plataformas oficiales verificadas sin señales técnicas
+    // (ej. notificación oficial de GitHub mencionando "código OTP" en el título de un PR)
+    if (resultado.esNotifDesarrollo && !resultado.hayAlertaTecnica) {
+      return combinado;
+    }
+    if (resultado.plataformaOficial && !resultado.hayAlertaTecnica && resultado.score === 0) {
+      puntos = Math.min(puntos, PUNTOS.IA_SOSPECHOSO);
+    }
+
     const etiqueta = ia.veredicto === 'phishing' ? 'Phishing detectado por IA' : 'Correo sospechoso según IA';
     combinado.reasons.push({
       regla: 'IA',
@@ -754,6 +814,7 @@
     urlReal: urlReal,
     esDominioOficial: esDominioOficial,
     esDominioParecido: esDominioParecido,
+    esPlataformaOficial: esPlataformaOficial,
     dominioDeEmail: dominioDeEmail,
     nivelDe: nivelDe,
     PUNTOS: PUNTOS,
