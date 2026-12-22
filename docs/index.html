@@ -141,11 +141,12 @@
         <div class="card">
           <div class="step-num">2</div>
           <h3>Abre tus extensiones</h3>
-          <p>Pega esta dirección en una pestaña nueva de Chrome, Edge o Brave y activa <strong>Modo de desarrollador</strong>.</p>
+          <p>Copia el enlace de tu navegador (<strong class="js-browser-name">Chrome</strong>), abre una pestaña nueva (<kbd class="js-kbd-newtab">Ctrl+T</kbd>), pega (<kbd class="js-kbd-paste">Ctrl+V</kbd>) y pulsa <kbd>Enter</kbd>. Luego activa <strong>Modo de desarrollador</strong>.</p>
           <div class="copy-box">
-            <span>chrome://extensions</span>
+            <button type="button" class="copy-link-btn js-copy-ext" title="Clic para copiar"><span class="js-ext-url">chrome://extensions</span></button>
             <button type="button" class="btn btn-sm js-copy-ext">Copiar</button>
           </div>
+          <div class="copy-feedback js-copy-feedback" hidden>✓ ¡Copiado! Ahora pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd></div>
         </div>
         <div class="card">
           <div class="step-num">3</div>
@@ -171,23 +172,47 @@
     </div>
   </footer>
 
-  <!-- Modal guía al descargar -->
+  <!-- Modal guía dinámica al descargar -->
   <div class="modal-bg" id="install-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal">
       <div class="modal-head">
-        <h3 id="modal-title">¡Descarga iniciada!</h3>
+        <div>
+          <span class="modal-pill">✓ Descarga iniciada</span>
+          <h3 id="modal-title">Activa SpyFox en 15 segundos</h3>
+        </div>
         <button type="button" class="close-btn" id="close-modal" aria-label="Cerrar">×</button>
       </div>
-      <p style="margin:0;color:#334155;font-size:14.5px;">
-        Chrome solo permite el botón automático <em>“Agregar extensión”</em> cuando la ficha ya está aprobada en Chrome Web Store. Mientras tanto, instálala en 15 segundos:
-      </p>
-      <ol>
-        <li>Descomprime <strong>spyfox-store-v2.0.0.zip</strong> en una carpeta fija.</li>
-        <li>Abre <code>chrome://extensions</code> y activa <strong>Modo de desarrollador</strong> (arriba a la derecha).</li>
-        <li>Pulsa <strong>Cargar descomprimida</strong>, elige la carpeta y recarga tu pestaña de Gmail u Outlook.</li>
-      </ol>
+      <div class="modal-steps">
+        <div class="mstep is-done">
+          <span class="mstep-dot">✓</span>
+          <div>
+            <strong>1. Descomprime el archivo descargado</strong>
+            <p>Extrae <code>spyfox-store-v2.0.0.zip</code> en una carpeta fija (ej. Documentos/SpyFox).</p>
+          </div>
+        </div>
+        <div class="mstep is-active" id="mstep-2">
+          <span class="mstep-dot" id="mstep-2-dot">2</span>
+          <div style="flex:1;min-width:0;">
+            <strong>2. Abre las extensiones de <span class="js-browser-name">Chrome</span></strong>
+            <p>Por seguridad del navegador, haz clic abajo para copiar la dirección y luego pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd>.</p>
+            <div class="copy-box" style="margin-top:8px;">
+              <button type="button" class="copy-link-btn js-copy-ext" title="Clic para copiar"><span class="js-ext-url">chrome://extensions</span></button>
+              <button type="button" class="btn btn-primary btn-sm js-copy-ext">Copiar enlace</button>
+            </div>
+            <div class="copy-feedback js-copy-feedback" hidden>✓ ¡Copiado al portapapeles! Pulsa <kbd class="js-kbd-newtab">Ctrl+T</kbd> → <kbd class="js-kbd-paste">Ctrl+V</kbd> → <kbd>Enter</kbd></div>
+          </div>
+        </div>
+        <div class="mstep" id="mstep-3">
+          <span class="mstep-dot">3</span>
+          <div>
+            <strong>3. Carga la carpeta y abre tu correo</strong>
+            <p>Activa <strong>Modo de desarrollador</strong> (arriba a la derecha), pulsa <strong>Cargar descomprimida</strong>, elige la carpeta y abre tu correo.</p>
+          </div>
+        </div>
+      </div>
       <div class="modal-actions">
-        <button type="button" class="btn btn-primary js-copy-ext">Copiar chrome://extensions</button>
+        <a class="btn btn-primary" href="https://mail.google.com/" target="_blank" rel="noopener noreferrer">Abrir Gmail →</a>
+        <a class="btn" href="https://outlook.live.com/mail/" target="_blank" rel="noopener noreferrer">Abrir Outlook →</a>
         <a class="btn" href="downloads/spyfox-store-v2.0.0.zip" download>Descargar otra vez</a>
       </div>
     </div>
@@ -199,12 +224,62 @@
     const CHROME_STORE_URL = '';
     const ZIP_URL = 'downloads/spyfox-store-v2.0.0.zip';
 
+    const ua = navigator.userAgent || '';
+    const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || ua);
+    const isEdge = /Edg\//i.test(ua);
+    const isOpera = /OPR\//i.test(ua);
+    const isBrave = !!(navigator.brave && navigator.brave.isBrave);
+    const browserName = isEdge ? 'Edge' : isOpera ? 'Opera' : isBrave ? 'Brave' : 'Chrome';
+    const extUrl = isEdge ? 'edge://extensions' : isOpera ? 'opera://extensions' : isBrave ? 'brave://extensions' : 'chrome://extensions';
+
+    document.querySelectorAll('.js-browser-name').forEach(function (n) { n.textContent = browserName; });
+    document.querySelectorAll('.js-ext-url').forEach(function (n) { n.textContent = extUrl; });
+    if (isMac) {
+      document.querySelectorAll('.js-kbd-newtab').forEach(function (n) { n.textContent = '⌘+T'; });
+      document.querySelectorAll('.js-kbd-paste').forEach(function (n) { n.textContent = '⌘+V'; });
+    }
+
     const modal = document.getElementById('install-modal');
     const closeBtn = document.getElementById('close-modal');
 
     if (CHROME_STORE_URL) {
       const sub = document.getElementById('install-subtitle');
       if (sub) sub.textContent = 'Disponible directamente en Chrome Web Store con instalación en un clic.';
+    }
+
+    function copyExtUrl(triggerBtn) {
+      const done = function () {
+        if (triggerBtn && !triggerBtn.classList.contains('copy-link-btn')) {
+          const orig = triggerBtn.dataset.origLabel || triggerBtn.textContent;
+          triggerBtn.dataset.origLabel = orig;
+          triggerBtn.textContent = '¡Copiado ✓!';
+          setTimeout(function () { triggerBtn.textContent = orig; }, 2200);
+        }
+        document.querySelectorAll('.js-copy-feedback').forEach(function (fb) { fb.hidden = false; });
+        const step2 = document.getElementById('mstep-2');
+        const dot2 = document.getElementById('mstep-2-dot');
+        const step3 = document.getElementById('mstep-3');
+        if (step2) { step2.classList.remove('is-active'); step2.classList.add('is-done'); }
+        if (dot2) dot2.textContent = '✓';
+        if (step3) step3.classList.add('is-active');
+      };
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(extUrl).then(done).catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+      function fallbackCopy() {
+        const ta = document.createElement('textarea');
+        ta.value = extUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        ta.remove();
+        done();
+      }
     }
 
     document.querySelectorAll('.js-install-btn').forEach(function (btn) {
@@ -220,6 +295,8 @@
         a.click();
         a.remove();
         modal.hidden = false;
+        // Pre-copia automáticamente la dirección de extensiones para ahorrarle un clic al usuario
+        copyExtUrl(null);
       });
     });
 
@@ -228,13 +305,7 @@
     document.addEventListener('keydown', function (ev) { if (ev.code === 'Escape') modal.hidden = true; });
 
     document.querySelectorAll('.js-copy-ext').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const orig = btn.textContent;
-        navigator.clipboard.writeText('chrome://extensions').then(function () {
-          btn.textContent = '¡Copiado!';
-          setTimeout(function () { btn.textContent = orig; }, 1600);
-        }).catch(function () {});
-      });
+      btn.addEventListener('click', function () { copyExtUrl(btn); });
     });
   </script>
 </body>
