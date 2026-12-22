@@ -434,19 +434,7 @@
     });
   }
 
-  // ===== Poblar selectores y controles de Ajustes ==========================
-
-  function populateModelSelects() {
-    ['set-ai-model', 'set-bot-model'].forEach(function (id) {
-      const sel = $(id);
-      sel.replaceChildren();
-      DEFAULTS.NVIDIA_MODELS.forEach(function (m) {
-        const opt = el('option', '', m.name + ' (' + m.badge + ')');
-        opt.value = m.id;
-        sel.appendChild(opt);
-      });
-    });
-  }
+  // ===== Controles de Ajustes ==============================================
 
   function hydrateSettingsUI() {
     applyTheme(settings.theme);
@@ -456,8 +444,6 @@
     $('power-status-txt').textContent = extOn ? 'Activa en Gmail y Outlook' : 'Apagada (protección pausada)';
     $('set-ai-enabled').checked = !!settings.aiEnabled;
     $('set-ai-auto').checked = !!settings.aiAutoAnalyze;
-    $('set-ai-model').value = settings.aiModel;
-    $('set-bot-model').value = settings.botModel;
     $('set-sensitivity').value = settings.sensitivity;
     const thr = DEFAULTS.SENSITIVITY_THRESHOLDS[settings.sensitivity] || DEFAULTS.SENSITIVITY_THRESHOLDS.balanced;
     if ($('sensitivity-hint')) {
@@ -588,12 +574,6 @@
   });
   $('set-ai-auto').addEventListener('change', function () {
     saveSettings({ aiAutoAnalyze: $('set-ai-auto').checked });
-  });
-  $('set-ai-model').addEventListener('change', function () {
-    saveSettings({ aiModel: $('set-ai-model').value });
-  });
-  $('set-bot-model').addEventListener('change', function () {
-    saveSettings({ botModel: $('set-bot-model').value });
   });
   $('set-sensitivity').addEventListener('change', function () {
     const nextSens = $('set-sensitivity').value;
@@ -729,7 +709,6 @@
     });
   }
 
-  populateModelSelects();
   renderBotChat();
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area === 'local') loadAll();
