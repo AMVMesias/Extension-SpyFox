@@ -96,9 +96,11 @@
   // Dominios comunes de tracking/enlaces de newsletters (ESP legítimos)
   const ESP_TRACKERS = [
     'inflection.io', 'sendgrid.net', 'mailchimp.com', 'list-manage.com',
-    'hubspotlinks.com', 'hs-email.com', 'mandrillapp.com', 'customeriomail.com',
+    'hubspotlinks.com', 'hs-email.com', 'hubspotemail.net', 'mandrillapp.com', 'customeriomail.com',
     'klclick.com', 'iterable.com', 'mailgun.org', 'postmarkapp.com',
-    'awstrack.me', 'brevo.com', 'sendinblue.com', 'substack.com', 'beehiiv.com'
+    'awstrack.me', 'amazonses.com', 'brevo.com', 'sendinblue.com', 'substack.com', 'beehiiv.com',
+    'rs6.net', 'constantcontact.com', 'exacttarget.com', 'pardot.com',
+    'mailjet.com', 'mjt.lu', 'sparkpostmail.com', 'mktomail.com', 'embluemail.com', 'acemlna.com'
   ];
 
   // Patrones de notificaciones técnicas / desarrollo (PRs, commits, CI/CD, issues)
@@ -111,14 +113,14 @@
     { nombre: 'Apple', keywords: ['apple', 'icloud', 'apple id', 'app store'], dominios: ['apple.com', 'icloud.com'] },
     { nombre: 'PayPal', keywords: ['paypal'], dominios: ['paypal.com', 'paypal.es', 'paypal.me'] },
     { nombre: 'Netflix', keywords: ['netflix'], dominios: ['netflix.com'] },
-    { nombre: 'Amazon', keywords: ['amazon', 'amazon prime', 'aws'], dominios: ['amazon.com', 'amazon.es', 'amazon.com.mx', 'amazonaws.com'] },
+    { nombre: 'Amazon', keywords: ['amazon', 'amazon prime', 'amazon web services'], dominios: ['amazon.com', 'amazon.es', 'amazon.com.mx', 'amazonaws.com'] },
     { nombre: 'Meta / WhatsApp / Instagram', keywords: ['whatsapp', 'instagram', 'facebook', 'meta support'], dominios: ['facebook.com', 'facebookmail.com', 'instagram.com', 'whatsapp.com', 'meta.com'] },
-    { nombre: 'DHL / Correos / Paquetería', keywords: ['dhl', 'fedex', 'ups', 'servientrega'], dominios: ['dhl.com', 'fedex.com', 'ups.com', 'servientrega.com', 'servientrega.com.ec'] },
-    { nombre: 'Banco Pichincha', keywords: ['banco pichincha', 'pichincha', 'deuna'], dominios: ['pichincha.com', 'bancopichincha.com', 'deuna.app'] },
-    { nombre: 'Banco Guayaquil', keywords: ['banco guayaquil', 'guayaquil'], dominios: ['bancoguayaquil.com'] },
+    { nombre: 'DHL / Correos / Paquetería', keywords: ['dhl', 'fedex', 'ups express', 'ups envio', 'ups delivery', 'servientrega'], dominios: ['dhl.com', 'fedex.com', 'ups.com', 'servientrega.com', 'servientrega.com.ec'] },
+    { nombre: 'Banco Pichincha', keywords: ['banco pichincha', 'deuna'], dominios: ['pichincha.com', 'bancopichincha.com', 'deuna.app'] },
+    { nombre: 'Banco Guayaquil', keywords: ['banco guayaquil'], dominios: ['bancoguayaquil.com'] },
     { nombre: 'Produbanco', keywords: ['produbanco'], dominios: ['produbanco.com', 'produbanco.com.ec'] },
     { nombre: 'Banco del Pacífico', keywords: ['banco del pacifico', 'bancodelpacifico'], dominios: ['bancodelpacifico.com', 'pacifico.fin.ec'] },
-    { nombre: 'SRI / IESS / BIESS', keywords: ['sri', 'servicio de rentas internas', 'iess', 'biess'], dominios: ['sri.gob.ec', 'iess.gob.ec', 'biess.fin.ec'] },
+    { nombre: 'SRI / IESS / BIESS', keywords: ['servicio de rentas internas', 'sri ecuador', 'sri en linea', 'iess', 'biess'], dominios: ['sri.gob.ec', 'iess.gob.ec', 'biess.fin.ec'] },
     { nombre: 'Mercado Libre / Mercado Pago', keywords: ['mercado libre', 'mercadolibre', 'mercado pago', 'mercadopago'], dominios: ['mercadolibre.com', 'mercadolibre.com.ec', 'mercadolibre.com.mx', 'mercadolibre.com.ar', 'mercadopago.com'] },
     { nombre: 'BBVA / Santander', keywords: ['bbva', 'santander'], dominios: ['bbva.com', 'bbva.es', 'bbva.mx', 'santander.com', 'santander.es'] }
   ];
@@ -132,8 +134,8 @@
   ];
 
   const FRASES_URGENCIA = [
-    'urgente', 'urgencia', 'inmediatamente', 'de inmediato', 'hasta las',
-    'antes de las', 'último día', 'último aviso', 'perderás', 'perderá',
+    'urgente', 'urgencia', 'inmediatamente', 'de inmediato',
+    'último aviso', 'perderás', 'perderá',
     'será suspendida', 'será suspendido', 'será bloqueada', 'será bloqueado',
     'ha sido bloqueada', 'ha sido bloqueado', 'ha sido suspendida', 'ha sido suspendido',
     'bloqueado temporalmente', 'bloqueada temporalmente', 'suspendido temporalmente', 'suspendida temporalmente',
@@ -145,14 +147,16 @@
   ];
 
   const FRASES_SENSIBLES = [
-    'usuario y contraseña', 'contraseña', 'clave de acceso', 'clave', 'cédula',
+    'usuario y contraseña', 'contraseña', 'clave de acceso', 'tu clave', 'su clave',
     'código de verificación', 'código otp', 'pin de seguridad', 'token de seguridad',
     'vuelva a iniciar sesión', 'vuelve a iniciar sesión', 'inicie sesión nuevamente',
     'restablecer el acceso', 'recuperar el acceso', 'desbloquear su cuenta', 'desbloquear tu cuenta',
     'acceso a su buzón', 'acceso a tu buzón', 'verificar su cuenta', 'verificar tu cuenta',
     'reactivar su cuenta', 'reactivar tu cuenta',
-    'pago', 'pagar', 'pague', 'transferencia', 'depósito', 'depositar',
-    'comprobante', 'datos bancarios', 'número de cuenta', 'cvv',
+    'pago pendiente', 'pago inmediato', 'realice el pago', 'realizar el pago',
+    'realice la transferencia', 'confirmar tu transferencia', 'comprobante de transferencia',
+    'comprobante pendiente de pago', 'realizar depósito', 'realice el depósito',
+    'datos bancarios', 'número de cuenta', 'cvv',
     'tarjeta de crédito', 'tarjeta de débito', 'actualizar datos bancarios',
     'confirmar identidad', 'password', 'verify your account', 'sign in again',
     'restore access', 'unlock your account', 'credit card', 'bank details'
@@ -290,7 +294,7 @@
     'bit.ly', 'bitly.com', 'tinyurl.com', 'cutt.ly', 't.co', 'goo.gl',
     'ow.ly', 'is.gd', 'buff.ly', 'rebrand.ly', 'shorturl.at', 'rb.gy',
     'tiny.cc', 's.id', 't.ly', 'acortar.link', 'shorturl.com', 'v.gd',
-    'clck.ru', 'shrtco.de', 'linktr.ee', 'qrco.de'
+    'clck.ru', 'shrtco.de', 'qrco.de'
   ];
 
   const TLDS_RIESGO = ['tk', 'ml', 'ga', 'cf', 'gq', 'xyz', 'top', 'click', 'zip', 'mov', 'work', 'cam', 'icu', 'buzz', 'cfd', 'sbs'];
@@ -378,8 +382,8 @@
         return { objetivo: m.nombre, sub: subStr, root: root };
       }
     }
-    // Exceso de subdominios (>= 5 etiquetas) en dominio desconocido
-    if (parts.length >= 5) {
+    // Exceso de subdominios (>= 5 etiquetas) en dominio desconocido (excluyendo trackers ESP estándar)
+    if (parts.length >= 5 && !esEspTracker(host)) {
       return { objetivo: 'estructura con ' + parts.length + ' niveles de subdominio', sub: subStr, root: root };
     }
     return null;
@@ -740,7 +744,7 @@
       let status = 'safe';
 
       const mostrado = dominioEnTexto(texto);
-      const mismatch = !!(mostrado && !mismoSitio(mostrado, info.host));
+      const mismatch = !!(mostrado && !mismoSitio(mostrado, info.host) && !esEspTracker(info.host));
       const imitadorOrg = org ? esDominioParecido(info.host, org) : false;
       const imitadorMarca = MARCAS_CONOCIDAS.find(function (m) {
         return !m.dominios.some(function (d) { return mismoSitio(info.host, d); }) &&
@@ -1067,7 +1071,9 @@
     }
 
     // 9g. Correo "solo imagen" con enlace externo (Text-in-Image phishing evasion)
-    if (htmlSig.imageOnlyLink && !plataformaOficial) {
+    // Ignora flyers legítimos donde la imagen enlaza al propio dominio del remitente sin formularios maliciosos.
+    const imgHostEsPropio = !!(htmlSig.imageOnlyHost && dominio && mismoSitio(htmlSig.imageOnlyHost, dominio));
+    if (htmlSig.imageOnlyLink && !plataformaOficial && (!imgHostEsPropio || htmlSig.hasEmbeddedForm)) {
       sumar('CORREO_SOLO_IMAGEN',
         'El correo apenas tiene texto y coloca todo el mensaje dentro de una imagen enlazada a "' +
         (htmlSig.imageOnlyHost || 'un sitio externo') + '" (técnica para evadir filtros de texto).',
@@ -1348,10 +1354,21 @@
     return out;
   }
 
+  // Reglas técnicas/críticas que la IA JAMÁS puede rebajar (protege contra prompt injection)
+  const REGLAS_CRITICAS = new Set([
+    'BLOQUEADO', 'FORMULARIO_INCRUSTADO', 'ADJUNTO_CRITICO', 'SUPLANTACION_MARCA',
+    'DOMINIO_PARECIDO', 'ENLACE_LOGIN_EXTERNO', 'HOSTING_O_FORM_ABUSO',
+    'PROMPT_INJECTION', 'NOMBRE_ORG', 'PUNYCODE_HOMOGRAFO', 'REPLY_TO_DISTINTO',
+    'OFUSCACION_HTML', 'SUBDOMINIO_TRAMPA', 'BEC_MULTIPLE', 'BEC_INGENIERIA_SOCIAL',
+    'AUTENTICACION_FALLIDA', 'CUENTA_COMPROMETIDA', 'DOMINIO_RECIEN_CREADO',
+    'ENLACE_ENGANOSO', 'REDIRECCION_ABIERTA'
+  ]);
+
   /**
    * Combina el análisis heurístico con el veredicto de NVIDIA NIM.
-   * Regla de seguridad inviolable: la IA SOLO puede subir el nivel de riesgo,
-   * jamás rebajar una alerta crítica detectada por reglas (protege contra prompt injection).
+   * Regla de seguridad inviolable: la IA JAMÁS puede rebajar una alerta crítica/técnica
+   * (protege contra prompt injection). Solo puede limpiar alertas puramente contextuales/blandas
+   * cuando la IA confirma con alta confianza (>= 85%) que el correo es seguro.
    */
   function combinarConIA(resultado, ia) {
     const combinado = Object.assign({}, resultado, {
@@ -1359,6 +1376,18 @@
       ia: ia || null
     });
     if (resultado.trusted || !ia || ia.estado !== 'listo') return combinado;
+
+    if (ia.veredicto === 'seguro') {
+      const tieneCritica = (resultado.reasons || []).some(function (r) { return REGLAS_CRITICAS.has(r.regla); });
+      if (!tieneCritica && !resultado.blocked && ia.confianza >= 85 && resultado.score > 0) {
+        combinado.scoreBruto = Math.min(resultado.scoreBruto, 15);
+        combinado.score = Math.min(resultado.score, 15);
+        combinado.level = nivelDe(combinado.score, resultado.sensitivity);
+        combinado.xaiPillars = calcularPilaresXAI(combinado.reasons);
+        combinado.nistCueTip = '';
+      }
+      return combinado;
+    }
 
     let puntos = 0;
     if (ia.veredicto === 'phishing') {

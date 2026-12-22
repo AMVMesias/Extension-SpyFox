@@ -31,7 +31,7 @@
   const MAX_SEEN = 1000;
   const MAX_ALERTS = 500;
   const MAX_VERDICTS = 250;
-  const VERDICT_SCHEMA_VERSION = 4;
+  const VERDICT_SCHEMA_VERSION = 5;
   const AUTO_CONCURRENCY = 3;
   const BULK_CONCURRENCY = 3;
   const DEBOUNCE_MS = 320;
@@ -333,9 +333,25 @@
     if (!bodyEl) return out;
     const isLive = !!bodyEl.isConnected;
 
-    // 1. Formularios o campos de contraseña incrustados directamente en el correo
-    if (bodyEl.querySelector('form, input[type="password"]')) {
+    // 1. Formularios de credenciales/contraseña incrustados directamente en el correo
+    // (ignora formularios inofensivos de encuestas 1-clic, calificaciones o darse de baja sin campos sensibles)
+    if (bodyEl.querySelector('input[type="password"]')) {
       out.hasEmbeddedForm = true;
+    } else {
+      const forms = Array.from(bodyEl.querySelectorAll('form'));
+      for (let fIdx = 0; fIdx < forms.length; fIdx++) {
+        const frm = forms[fIdx];
+        const hasTextInput = !!frm.querySelector('input[type="text"], input[type="email"], input[type="tel"], input[type="number"], input:not([type])');
+        if (!hasTextInput) continue;
+        const formTxt = ((frm.textContent || '') + ' ' +
+          Array.from(frm.querySelectorAll('input')).map(function (inp) {
+            return (inp.getAttribute('name') || '') + ' ' + (inp.getAttribute('placeholder') || '');
+          }).join(' ')).toLowerCase();
+        if (/password|contrase|clave|usuario|login|sign\s*in|cvv|tarjeta|card|banco|cuenta|otp|pin|c[eé]dula/i.test(formTxt)) {
+          out.hasEmbeddedForm = true;
+          break;
+        }
+      }
     }
 
     // 2. URIs ejecutables inseguras (javascript: / data:text/html)
@@ -365,8 +381,8 @@
       } else if (n.style) {
         const fsRaw = n.style.fontSize || '';
         const fs = fsRaw ? parseFloat(fsRaw) : 12;
+        // No contar display:none (estándar en HTML responsive de boletines); solo ofuscación real (font-size <= 1px, opacity 0, mismo color de fondo)
         isHidden = (fsRaw && fs <= 1) || n.style.visibility === 'hidden' || n.style.opacity === '0' ||
-          n.style.display === 'none' ||
           (n.style.color && n.style.backgroundColor && n.style.color.toLowerCase() === n.style.backgroundColor.toLowerCase());
       }
       if (isHidden) {
