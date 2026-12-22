@@ -998,7 +998,39 @@
 }
 
 .spyfox-row-dimmed {
-  opacity: 0.62 !important;
+  box-shadow: inset 4px 0 0 #dc2626 !important;
+  background-color: rgba(220, 38, 38, 0.07) !important;
+}
+
+.spyfox-row-locate {
+  outline: 3px solid #f97316 !important;
+  outline-offset: -2px !important;
+  background-color: rgba(249, 115, 22, 0.16) !important;
+  transition: background-color 0.3s ease;
+}
+
+.spyfox-threat-preview {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-err-border);
+  background: var(--sf-err-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spyfox-threat-preview strong {
+  font-size: 12.5px;
+  color: var(--sf-err);
+}
+
+.spyfox-threat-preview p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sf-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ===== Botón flotante de escaneo de bandeja ============================== */

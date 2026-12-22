@@ -37,6 +37,7 @@
     URGENCIA: 15,
     HTTP_INSEGURO: 15,
     // Combinación con IA NVIDIA NIM
+    IA_PHISHING_ALTA: 60,
     IA_PHISHING: 45,
     IA_SOSPECHOSO: 22,
     IA_DUDA: 10
@@ -724,7 +725,7 @@
 
     let puntos = 0;
     if (ia.veredicto === 'phishing') {
-      puntos = ia.confianza >= 60 ? PUNTOS.IA_PHISHING : PUNTOS.IA_SOSPECHOSO;
+      puntos = ia.confianza >= 85 ? PUNTOS.IA_PHISHING_ALTA : ia.confianza >= 60 ? PUNTOS.IA_PHISHING : PUNTOS.IA_SOSPECHOSO;
     } else if (ia.veredicto === 'sospechoso') {
       puntos = ia.confianza >= 60 ? PUNTOS.IA_SOSPECHOSO : PUNTOS.IA_DUDA;
     }

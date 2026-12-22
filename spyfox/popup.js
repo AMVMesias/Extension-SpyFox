@@ -589,18 +589,40 @@
   $('set-auto-alert').addEventListener('change', function () {
     saveSettings({ autoAlertHighRisk: $('set-auto-alert').checked });
   });
+  function syncScanScopeDropdown() {
+    const mode = $('scan-mode').value;
+    const sel = $('scan-pages');
+    sel.replaceChildren();
+    if (mode === 'deep') {
+      [
+        ['10', '10 correos'],
+        ['20', '20 correos'],
+        ['35', '35 correos']
+      ].forEach(function (pair) { sel.appendChild(new Option(pair[1], pair[0])); });
+    } else {
+      [
+        ['1', '1 pág.'],
+        ['2', '2 págs.'],
+        ['3', '3 págs.'],
+        ['5', '5 págs.']
+      ].forEach(function (pair) { sel.appendChild(new Option(pair[1], pair[0])); });
+    }
+  }
+  $('scan-mode').addEventListener('change', syncScanScopeDropdown);
+  syncScanScopeDropdown();
+
   $('btn-scan-inbox').addEventListener('click', function () {
     const btn = $('btn-scan-inbox');
     const st = $('inbox-scan-status');
     const mode = $('scan-mode').value;
-    const pages = parseInt($('scan-pages').value, 10) || 1;
+    const val = parseInt($('scan-pages').value, 10) || 1;
     const deep = mode === 'deep';
 
     btn.disabled = true;
     btn.textContent = 'Escaneando…';
     st.textContent = deep
-      ? ('Escaneo profundo en curso (' + pages + (pages > 1 ? ' págs.' : ' pág.') + '): leyendo cuerpo y enlaces…')
-      : ('Escaneando ' + pages + (pages > 1 ? ' páginas' : ' página') + ' con Heurísticas + NVIDIA IA…');
+      ? ('Escaneo profundo de ' + val + ' correos: leyendo cuerpo y enlaces…')
+      : ('Escaneando ' + val + (val > 1 ? ' páginas' : ' página') + ' con Heurísticas + NVIDIA IA…');
 
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
       const tab = tabs && tabs[0];
@@ -610,7 +632,13 @@
         st.textContent = 'Abre tu bandeja de Gmail u Outlook Web primero.';
         return;
       }
-      chrome.tabs.sendMessage(tab.id, { tipo: 'escanear-bandeja', conIA: true, pages: pages, deep: deep }, function (resp) {
+      chrome.tabs.sendMessage(tab.id, {
+        tipo: 'escanear-bandeja',
+        conIA: true,
+        pages: deep ? 1 : val,
+        deep: deep,
+        maxDeep: deep ? val : 20
+      }, function (resp) {
         btn.disabled = false;
         btn.textContent = 'Escanear';
         if (chrome.runtime.lastError || !resp) {

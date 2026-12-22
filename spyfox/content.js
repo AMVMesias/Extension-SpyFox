@@ -381,64 +381,197 @@
 
   // ===== Acciones reales sobre Gmail / Outlook =============================
 
-  function findVisibleButton(selectors) {
-    for (let i = 0; i < selectors.length; i++) {
-      const list = Array.from(document.querySelectorAll(selectors[i]));
-      const visible = list.find(function (btn) {
-        const r = btn.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && btn.offsetParent !== null;
+  /** Simula secuencia real de puntero + mouse (necesaria para Google Closure y Fluent UI) */
+  function realClick(node) {
+    if (!node) return;
+    const r = node.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const base = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
+    try { node.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ buttons: 1, pointerId: 1, isPrimary: true }, base))); } catch (_) {}
+    node.dispatchEvent(new MouseEvent('mousedown', Object.assign({ buttons: 1 }, base)));
+    try { node.dispatchEvent(new PointerEvent('pointerup', Object.assign({ buttons: 0, pointerId: 1, isPrimary: true }, base))); } catch (_) {}
+    node.dispatchEvent(new MouseEvent('mouseup', Object.assign({ buttons: 0 }, base)));
+    node.dispatchEvent(new MouseEvent('click', Object.assign({ buttons: 0 }, base)));
+  }
+
+  function isActuallyVisible(node) {
+    if (!node || !node.isConnected) return false;
+    if (node.getAttribute('aria-disabled') === 'true' || node.disabled) return false;
+    const r = node.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) return false;
+    let cur = node;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.getAttribute && cur.getAttribute('aria-hidden') === 'true') return false;
+      const st = getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.08) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  function findAllVisibleButtons(selectors, root) {
+    const scope = root || document;
+    const found = [];
+    const seen = new Set();
+    selectors.forEach(function (sel) {
+      Array.from(scope.querySelectorAll(sel)).forEach(function (node) {
+        const btn = node.closest('[role="button"], button, li') || node;
+        if (seen.has(btn)) return;
+        if (isActuallyVisible(btn)) {
+          seen.add(btn);
+          found.push(btn);
+        }
       });
-      if (visible) return visible;
-    }
-    return null;
+    });
+    return found;
   }
 
-  function triggerNativeDelete(entrada) {
-    const selectors = IS_OUTLOOK
-      ? [
-          'button[aria-label="Eliminar"]', 'button[aria-label="Delete"]',
-          'button[title="Eliminar"]', 'button[title="Delete"]',
-          'button[name="Eliminar"]', 'button[name="Delete"]'
-        ]
-      : [
-          'div[role="button"][act="10"]',
-          'div[role="button"][aria-label="Eliminar"]',
-          'div[role="button"][aria-label="Delete"]',
-          'div[role="button"][data-tooltip="Eliminar"]',
-          'div[role="button"][data-tooltip="Delete"]'
-        ];
-    const btn = findVisibleButton(selectors);
-    if (!btn) {
-      showToast('No se encontró el botón de eliminar en esta vista. Usa el ícono de papelera arriba.');
-      return false;
-    }
-    cerrarSuperpuesto(false);
-    btn.click();
-    showToast('Correo movido a la papelera.');
-    return true;
+  function findVisibleButton(selectors, root) {
+    const list = findAllVisibleButtons(selectors, root);
+    // En Gmail, si hay más de una barra en DOM, la última visible suele ser la vista activa
+    return list.length ? list[list.length - 1] : null;
   }
 
-  function triggerNativeSpam(entrada) {
-    const selectors = IS_OUTLOOK
-      ? [
-          'button[aria-label*="no deseado" i]', 'button[aria-label*="Junk" i]',
-          'button[aria-label*="Suplantación" i]', 'button[aria-label*="Phishing" i]',
-          'button[aria-label*="Informar" i]', 'button[aria-label*="Report" i]'
-        ]
-      : [
-          'div[role="button"][act="9"]',
-          'div[role="button"][aria-label*="spam" i]',
-          'div[role="button"][data-tooltip*="spam" i]'
-        ];
-    const btn = findVisibleButton(selectors);
-    if (!btn) {
-      showToast('No se encontró el botón de Spam en esta vista. Puedes bloquearlo en SpyFox.');
+  const DELETE_SELECTORS = IS_OUTLOOK
+    ? [
+        'button[aria-label="Eliminar"]', 'button[aria-label="Delete"]',
+        'button[title="Eliminar"]', 'button[title="Delete"]',
+        'button[name="Eliminar"]', 'button[name="Delete"]'
+      ]
+    : [
+        '[gh="mtb"] div[role="button"][act="10"]',
+        '[gh="mtb"] div[role="button"][aria-label="Eliminar"]',
+        '[gh="mtb"] div[role="button"][data-tooltip="Eliminar"]',
+        '[gh="mtb"] div[role="button"][aria-label="Delete"]',
+        '[gh="mtb"] div[role="button"][data-tooltip="Delete"]',
+        '[gh="mtb"] div.ar9',
+        'div[role="button"][act="10"]',
+        'div[role="button"][aria-label="Eliminar"]',
+        'div[role="button"][data-tooltip="Eliminar"]',
+        'div[role="button"][aria-label="Delete"]',
+        'div[role="button"][data-tooltip="Delete"]'
+      ];
+
+  const SPAM_SELECTORS = IS_OUTLOOK
+    ? [
+        'button[aria-label*="no deseado" i]', 'button[aria-label*="Junk" i]',
+        'button[aria-label*="Suplantación" i]', 'button[aria-label*="Phishing" i]',
+        'button[aria-label*="Informar" i]', 'button[aria-label*="Report" i]'
+      ]
+    : [
+        '[gh="mtb"] div[role="button"][act="9"]',
+        '[gh="mtb"] div[role="button"][aria-label*="spam" i]',
+        '[gh="mtb"] div[role="button"][data-tooltip*="spam" i]',
+        '[gh="mtb"] div.asl',
+        'div[role="button"][act="9"]',
+        'div[role="button"][aria-label*="spam" i]',
+        'div[role="button"][data-tooltip*="spam" i]'
+      ];
+
+  async function triggerNativeAction(kind, expectedRow) {
+    const isDelete = kind === 'delete';
+    const selectors = isDelete ? DELETE_SELECTORS : SPAM_SELECTORS;
+    cerrarSuperpuesto(false);
+
+    const prevHash = location.hash;
+    const prevBodies = findMessageBodies().length;
+    const candidates = findAllVisibleButtons(selectors);
+
+    if (!candidates.length) {
+      showToast(isDelete
+        ? 'No se encontró el botón de Papelera activo en esta vista.'
+        : 'No se encontró el botón de Spam activo en esta vista.');
       return false;
     }
-    cerrarSuperpuesto(false);
-    btn.click();
-    showToast('Correo marcado como Spam / Phishing.');
-    return true;
+
+    // Probamos del más reciente al primero hasta verificar que la vista/fila realmente se eliminó
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      realClick(candidates[i]);
+      await sleep(320);
+      const rowGone = expectedRow && (!expectedRow.isConnected || expectedRow.offsetParent === null);
+      const viewChanged = location.hash !== prevHash || (prevBodies > 0 && findMessageBodies().length < prevBodies);
+      if (rowGone || viewChanged) {
+        showToast(isDelete ? '✓ Correo movido a la Papelera.' : '✓ Correo enviado a Spam / Phishing.');
+        return true;
+      }
+    }
+
+    // Si en selección masiva Gmail quitó las filas seleccionadas, verificamos si la barra volvió a modo normal
+    await sleep(250);
+    if (!findVisibleButton(selectors)) {
+      showToast(isDelete ? '✓ Correo(s) movidos a la Papelera.' : '✓ Correo(s) enviados a Spam.');
+      return true;
+    }
+
+    showToast(isDelete
+      ? 'No se pudo confirmar la eliminación automática. Selecciona el correo y pulsa la Papelera arriba.'
+      : 'No se pudo confirmar el envío a Spam. Usa el botón "Informar de spam" arriba.');
+    return false;
+  }
+
+  function triggerNativeDelete() {
+    return triggerNativeAction('delete', null);
+  }
+
+  function triggerNativeSpam() {
+    return triggerNativeAction('spam', null);
+  }
+
+  function uncheckAllInboxRows() {
+    const cbs = IS_OUTLOOK
+      ? Array.from(document.querySelectorAll('[role="option"][data-convid] [role="checkbox"][aria-checked="true"]'))
+      : Array.from(document.querySelectorAll('tr.zA div[role="checkbox"][aria-checked="true"]'));
+    cbs.forEach(function (cb) { realClick(cb); });
+  }
+
+  async function deleteOrSpamInboxRows(items, kind) {
+    const liveItems = items.filter(function (it) {
+      return it.rowData && it.rowData.row && it.rowData.row.isConnected;
+    });
+    if (!liveItems.length) {
+      showToast('Esos correos están en otra página de tu bandeja. Ábrelos o navega a su página para eliminarlos.');
+      return false;
+    }
+
+    // Para un solo correo en Gmail: intentar primero el botón de papelera propio de la fila
+    if (kind === 'delete' && liveItems.length === 1 && !IS_OUTLOOK) {
+      const row = liveItems[0].rowData.row;
+      const rowTrash = row.querySelector('li[data-tooltip="Eliminar"], li[data-tooltip="Delete"], li.bru');
+      if (rowTrash) {
+        realClick(rowTrash);
+        await sleep(350);
+        if (!row.isConnected || row.offsetParent === null) {
+          showToast('✓ Correo movido a la Papelera.');
+          return true;
+        }
+      }
+    }
+
+    // Selección real con realClick en checkboxes y luego botón real de barra superior
+    uncheckAllInboxRows();
+    await sleep(100);
+    let selected = 0;
+    liveItems.forEach(function (it) {
+      const cb = it.rowData.checkbox || (it.rowData.row && it.rowData.row.querySelector('[role="checkbox"]'));
+      if (cb && cb.isConnected) {
+        if (cb.getAttribute('aria-checked') !== 'true') realClick(cb);
+        selected++;
+      }
+    });
+    if (!selected) {
+      showToast('No se encontraron casillas de selección en estas filas.');
+      return false;
+    }
+
+    // Esperar hasta que aparezca el botón Eliminar/Spam en la barra superior
+    const sels = kind === 'delete' ? DELETE_SELECTORS : SPAM_SELECTORS;
+    const waitEnd = Date.now() + 1400;
+    while (Date.now() < waitEnd && !findVisibleButton(sels)) {
+      await sleep(120);
+    }
+    return triggerNativeAction(kind, liveItems[0].rowData.row);
   }
 
   function blockSenderOrDomain(entrada, blockDomain) {
@@ -1443,6 +1576,8 @@
   }
 
   function findPaginationButton(dir) {
+    // Seguridad: NUNCA usar paginación si hay un correo abierto (en Gmail "Más antiguos" dentro de un correo pasa al siguiente email!)
+    if (!IS_OUTLOOK && findMessageBodies().length > 0) return null;
     const sels = dir === 'next'
       ? [
           'div[role="button"][aria-label="Más antiguos"]',
@@ -1456,15 +1591,7 @@
           'div[role="button"][data-tooltip="Más recientes"]',
           'div[role="button"][data-tooltip="Newer"]'
         ];
-    for (let i = 0; i < sels.length; i++) {
-      const candidates = Array.from(document.querySelectorAll(sels[i]));
-      const btn = candidates.find(function (b) {
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && b.getAttribute('aria-disabled') !== 'true';
-      });
-      if (btn) return btn;
-    }
-    return null;
+    return findVisibleButton(sels);
   }
 
   function findBackToInboxButton() {
@@ -1477,26 +1604,57 @@
     ]);
   }
 
-  async function waitForRowsChange(prevFirstId, timeoutMs) {
-    const end = Date.now() + (timeoutMs || 4500);
+  function pageSignature(rows) {
+    return rows.slice(0, 3).map(function (r) { return r.email + '|' + r.asunto; }).join(';;');
+  }
+
+  async function waitForRowsChange(prevSig, timeoutMs) {
+    const end = Date.now() + (timeoutMs || 5000);
     while (Date.now() < end) {
-      await sleep(180);
+      await sleep(200);
       const now = extractInboxRows();
-      if (now.length && now[0].id !== prevFirstId) return now;
+      if (now.length && pageSignature(now) !== prevSig) return now;
     }
     return extractInboxRows();
   }
 
-  async function deepReadGmailRow(rowData) {
+  async function ensureBackInInbox(inboxHash) {
+    if (IS_OUTLOOK) return;
+    if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
+
+    const back = findBackToInboxButton();
+    if (back) realClick(back);
+
+    let deadline = Date.now() + 1400;
+    while (Date.now() < deadline) {
+      await sleep(150);
+      if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
+    }
+
+    // Respaldo infalible: volver directo al hash de la bandeja
+    if (inboxHash && location.hash !== inboxHash) {
+      location.hash = inboxHash;
+    } else {
+      history.back();
+    }
+    deadline = Date.now() + 2600;
+    while (Date.now() < deadline) {
+      await sleep(160);
+      if (findMessageBodies().length === 0 && extractInboxRows().length > 0) return;
+    }
+  }
+
+  async function deepReadGmailRow(rowData, inboxHash) {
     const sig = rowSig(rowData.email, rowData.asunto);
     if (deepBySig.has(sig)) return deepBySig.get(sig).datos;
     if (!rowData.row || !rowData.row.isConnected) return null;
 
-    // Clic en la fila para abrir el correo y extraer cuerpo + enlaces reales
-    rowData.row.click();
+    // Clic real sobre el asunto de la fila para abrir el correo
+    const clickTarget = rowData.row.querySelector('span.bog, span.bqe, td.xY') || rowData.row;
+    realClick(clickTarget);
 
     let extracted = null;
-    const deadline = Date.now() + 3200;
+    const deadline = Date.now() + 3400;
     while (Date.now() < deadline) {
       await sleep(180);
       const bodies = findMessageBodies();
@@ -1510,19 +1668,52 @@
       }
     }
 
-    // Volver a la lista de Recibidos en Gmail (en Outlook split-pane la lista sigue visible)
-    if (!IS_OUTLOOK) {
-      const back = findBackToInboxButton();
-      if (back) back.click();
-      else history.back();
-
-      const backEnd = Date.now() + 2600;
-      while (Date.now() < backEnd) {
-        await sleep(150);
-        if (extractInboxRows().length > 0 && findMessageBodies().length === 0) break;
-      }
-    }
+    await ensureBackInInbox(inboxHash);
     return extracted;
+  }
+
+  function locateRowInInbox(rowData) {
+    cerrarModal(false);
+    closeScanMenu();
+    let targetRow = rowData && rowData.row && rowData.row.isConnected ? rowData.row : null;
+    if (!targetRow && rowData) {
+      const live = extractInboxRows().find(function (r) {
+        return rowSig(r.email, r.asunto) === rowSig(rowData.email, rowData.asunto);
+      });
+      if (live) targetRow = live.row;
+    }
+    if (!targetRow) {
+      showToast('Este correo no está en la página actual de tu bandeja.');
+      return;
+    }
+    targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    targetRow.classList.add('spyfox-row-locate');
+    setTimeout(function () { targetRow.classList.remove('spyfox-row-locate'); }, 3200);
+  }
+
+  function buildCurrentInboxReport() {
+    const rows = extractInboxRows();
+    const items = rows.map(function (rowData) {
+      let entry = inboxCache.get(rowData.id);
+      if (!entry) {
+        const reglas = runHeuristics(rowData);
+        entry = { rowData: rowData, reglas: reglas, ia: null, final: reglas, deepScanned: false, isDeep: false };
+        inboxCache.set(rowData.id, entry);
+      } else {
+        entry.rowData = rowData;
+      }
+      if (highRiskEmails.has(rowData.email) && entry.final.level !== 'rojo') {
+        entry.final = Object.assign({}, entry.final, { level: 'rojo', score: Math.max(entry.final.score, 75) });
+      }
+      return entry;
+    });
+    let rojo = 0, amarillo = 0, verde = 0;
+    items.forEach(function (it) {
+      if (it.final.level === 'rojo' || it.final.blocked) rojo++;
+      else if (it.final.level === 'amarillo') amarillo++;
+      else verde++;
+    });
+    return { total: items.length, pagesScanned: 1, deep: false, rojo: rojo, amarillo: amarillo, verde: verde, motor: '', ms: 0, aiError: '', items: items };
   }
 
   function openScanMenu(rowsCount) {
@@ -1534,39 +1725,79 @@
     menu.dataset.spyfoxTheme = resolveTheme();
 
     const head = el('div', 'spyfox-hud-top');
-    head.appendChild(el('strong', '', 'Configurar escaneo de bandeja'));
+    head.appendChild(el('strong', '', 'Escáner de bandeja SpyFox'));
     const xBtn = el('button', 'spyfox-btn spyfox-btn-xs', '×');
     xBtn.type = 'button';
     xBtn.addEventListener('click', closeScanMenu);
     head.appendChild(xBtn);
     menu.appendChild(head);
 
-    const lblMode = el('div', 'spyfox-sec-title', 'Profundidad de análisis');
+    // Si ya hay amenazas detectadas en esta bandeja, mostrarlas de inmediato con botón para verlas
+    const liveRep = buildCurrentInboxReport();
+    const threatsNow = liveRep.items.filter(function (it) { return it.final.level === 'rojo' || it.final.blocked; });
+    if (threatsNow.length) {
+      const alertBox = el('div', 'spyfox-threat-preview');
+      alertBox.appendChild(el('strong', '', '⚠ ' + threatsNow.length + (threatsNow.length === 1 ? ' amenaza detectada aquí:' : ' amenazas detectadas aquí:')));
+      threatsNow.slice(0, 2).forEach(function (t) {
+        alertBox.appendChild(el('p', '', (t.rowData.asunto || '(sin asunto)') + ' — ' + t.rowData.email));
+      });
+      const verBtn = el('button', 'spyfox-btn spyfox-btn-danger spyfox-btn-xs', 'Ver y gestionar amenaza' + (threatsNow.length > 1 ? 's' : ''));
+      verBtn.type = 'button';
+      verBtn.addEventListener('click', function () {
+        closeScanMenu();
+        openInboxReportModal(liveRep);
+      });
+      alertBox.appendChild(verBtn);
+      menu.appendChild(alertBox);
+    }
+
+    const lblMode = el('div', 'spyfox-sec-title', 'Modo de escaneo');
     const selMode = el('select');
-    selMode.appendChild(new Option('Profundo · Lee cuerpo y enlaces (Recomendado)', 'deep'));
-    selMode.appendChild(new Option('Rápido · Lista + asunto + vista previa + IA', 'fast'));
+    selMode.appendChild(new Option('Por páginas · Rápido (Lista + IA, 100/pág)', 'fast'));
+    selMode.appendChild(new Option('Profundo · Abre cada correo (Cuerpo + Enlaces)', 'deep'));
     menu.appendChild(lblMode);
     menu.appendChild(selMode);
 
-    const lblPages = el('div', 'spyfox-sec-title', 'Páginas a recorrer');
-    const selPages = el('select');
-    selPages.appendChild(new Option('1 página (actual · ' + rowsCount + ' correos)', '1'));
-    selPages.appendChild(new Option('2 páginas', '2'));
-    selPages.appendChild(new Option('3 páginas', '3'));
-    selPages.appendChild(new Option('5 páginas', '5'));
-    menu.appendChild(lblPages);
-    menu.appendChild(selPages);
+    const lblScope = el('div', 'spyfox-sec-title', 'Páginas a recorrer');
+    const selScope = el('select');
+    const hint = el('p', 'spyfox-status-line');
 
-    const hint = el('p', 'spyfox-status-line', 'En modo Profundo, SpyFox abre brevemente cada correo para analizar enlaces ocultos y cuerpo completo (puedes detenerlo en cualquier momento).');
+    function updateScopeOptions() {
+      selScope.replaceChildren();
+      if (selMode.value === 'deep') {
+        lblScope.textContent = 'Correos a abrir y analizar a fondo';
+        selScope.appendChild(new Option('Primeros 10 correos (cuerpo + enlaces)', '10'));
+        selScope.appendChild(new Option('Primeros 20 correos (cuerpo + enlaces)', '20'));
+        selScope.appendChild(new Option('Primeros 35 correos (cuerpo + enlaces)', '35'));
+        hint.textContent = 'Abre brevemente cada correo para leer enlaces ocultos y cuerpo completo (puedes detenerlo en cualquier momento).';
+      } else {
+        lblScope.textContent = 'Páginas de bandeja a recorrer';
+        selScope.appendChild(new Option('1 página (actual · ' + rowsCount + ' correos)', '1'));
+        selScope.appendChild(new Option('2 páginas (hasta ~' + (rowsCount * 2) + ' correos)', '2'));
+        selScope.appendChild(new Option('3 páginas (hasta ~' + (rowsCount * 3) + ' correos)', '3'));
+        selScope.appendChild(new Option('5 páginas (hasta ~' + (rowsCount * 5) + ' correos)', '5'));
+        hint.textContent = 'Recorre las páginas de tu bandeja sin abrir correos y analiza remitente, asunto, vista previa y adjuntos con NVIDIA IA.';
+      }
+    }
+    selMode.addEventListener('change', updateScopeOptions);
+    updateScopeOptions();
+
+    menu.appendChild(lblScope);
+    menu.appendChild(selScope);
     menu.appendChild(hint);
 
     const startBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Iniciar escaneo con IA');
     startBtn.type = 'button';
     startBtn.addEventListener('click', function () {
       const deep = selMode.value === 'deep';
-      const pages = parseInt(selPages.value, 10) || 1;
+      const val = parseInt(selScope.value, 10) || 1;
       closeScanMenu();
-      scanEntireInbox({ useAI: true, pages: pages, deep: deep });
+      scanEntireInbox({
+        useAI: true,
+        pages: deep ? 1 : val,
+        deep: deep,
+        maxDeep: deep ? val : 20
+      });
     });
     menu.appendChild(startBtn);
     document.body.appendChild(menu);
@@ -1666,8 +1897,7 @@
         tag.addEventListener('click', function (ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          if (lastInboxReport) openInboxReportModal(lastInboxReport);
-          else scanEntireInbox(true);
+          openInboxReportModal(lastInboxReport || buildCurrentInboxReport());
         });
         senderEl.parentNode.insertBefore(tag, senderEl);
       } else if (tag.textContent !== txt || tag.className !== cls) {
@@ -1717,6 +1947,15 @@
       const label = el('span', '', 'Escanear bandeja (' + rows.length + ')');
       const badge = el('span', 'spyfox-fab-badge' + (threats > 0 ? ' is-danger' : ''),
         threats > 0 ? (threats + (threats === 1 ? ' amenaza' : ' amenazas')) : 'IA');
+      if (threats > 0) {
+        badge.title = 'Clic para ver inmediatamente cuál es la amenaza';
+        badge.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeScanMenu();
+          openInboxReportModal(buildCurrentInboxReport());
+        });
+      }
       fab.replaceChildren(logo, label, badge);
     }
   }
@@ -1750,12 +1989,12 @@
   }
 
   function selectRowsInInbox(items) {
+    uncheckAllInboxRows();
     let count = 0;
     items.forEach(function (it) {
-      const cb = it.rowData && it.rowData.checkbox;
+      const cb = (it.rowData && it.rowData.checkbox) || (it.rowData && it.rowData.row && it.rowData.row.querySelector('[role="checkbox"]'));
       if (!cb || !cb.isConnected) return;
-      const checked = cb.getAttribute('aria-checked') === 'true';
-      if (!checked) cb.click();
+      if (cb.getAttribute('aria-checked') !== 'true') realClick(cb);
       count++;
     });
     return count;
@@ -1836,13 +2075,35 @@
         card.appendChild(info);
 
         const acts = el('div', 'spyfox-report-actions');
+        const locBtn = el('button', 'spyfox-btn spyfox-btn-xs', 'Ubicar');
+        locBtn.type = 'button';
+        locBtn.title = 'Desplazarse y resaltar este correo en tu bandeja';
+        locBtn.addEventListener('click', function () { locateRowInInbox(it.rowData); });
+        acts.appendChild(locBtn);
+
         const openBtn = el('button', 'spyfox-btn spyfox-btn-xs', 'Abrir');
         openBtn.type = 'button';
         openBtn.addEventListener('click', function () {
           cerrarModal(false);
-          if (it.rowData.row && it.rowData.row.isConnected) it.rowData.row.click();
+          if (it.rowData.row && it.rowData.row.isConnected) {
+            const target = it.rowData.row.querySelector('span.bog, span.bqe, td.xY') || it.rowData.row;
+            realClick(target);
+          } else {
+            showToast('Este correo está en otra página de tu bandeja.');
+          }
         });
         acts.appendChild(openBtn);
+
+        const delOneBtn = el('button', 'spyfox-btn spyfox-btn-danger spyfox-btn-xs', 'Eliminar');
+        delOneBtn.type = 'button';
+        delOneBtn.addEventListener('click', async function () {
+          delOneBtn.disabled = true;
+          delOneBtn.textContent = '…';
+          const ok = await deleteOrSpamInboxRows([it], 'delete');
+          if (ok) card.remove();
+          else { delOneBtn.disabled = false; delOneBtn.textContent = 'Eliminar'; }
+        });
+        acts.appendChild(delOneBtn);
 
         if (!isEmailBlocked(it.rowData.email)) {
           const blkBtn = el('button', 'spyfox-btn spyfox-btn-danger-soft spyfox-btn-xs', 'Bloquear');
@@ -1879,34 +2140,26 @@
       const delAll = el('button', 'spyfox-btn spyfox-btn-danger', 'Eliminar amenazas');
       delAll.type = 'button';
       delAll.addEventListener('click', function () {
-        const n = selectRowsInInbox(redItems);
         cerrarModal(false);
-        if (!n) { showToast('No se pudieron seleccionar las filas en esta vista.'); return; }
-        setTimeout(function () {
-          triggerNativeDelete(null);
-        }, 180);
+        deleteOrSpamInboxRows(redItems, 'delete');
       });
       row.appendChild(delAll);
 
       const spamAll = el('button', 'spyfox-btn spyfox-btn-danger-soft', 'Enviar a Spam');
       spamAll.type = 'button';
       spamAll.addEventListener('click', function () {
-        const n = selectRowsInInbox(redItems);
         cerrarModal(false);
-        if (!n) { showToast('No se pudieron seleccionar las filas en esta vista.'); return; }
-        setTimeout(function () {
-          triggerNativeSpam(null);
-        }, 180);
+        deleteOrSpamInboxRows(redItems, 'spam');
       });
       row.appendChild(spamAll);
     }
 
     if (!report.deep) {
-      const deepBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Escaneo profundo (cuerpo + enlaces)');
+      const deepBtn = el('button', 'spyfox-btn spyfox-btn-primary', 'Escaneo profundo (20 correos)');
       deepBtn.type = 'button';
       deepBtn.addEventListener('click', function () {
         cerrarModal(false);
-        scanEntireInbox({ useAI: true, pages: 1, deep: true });
+        scanEntireInbox({ useAI: true, pages: 1, deep: true, maxDeep: 20 });
       });
       row.appendChild(deepBtn);
     }
@@ -1935,10 +2188,15 @@
     if (typeof opts === 'boolean') opts = { useAI: opts, pages: 1, deep: false };
     opts = opts || {};
     const useAI = opts.useAI !== false;
-    const targetPages = Math.max(1, Math.min(5, parseInt(opts.pages, 10) || 1));
     const deep = !!opts.deep;
+    const targetPages = deep ? 1 : Math.max(1, Math.min(5, parseInt(opts.pages, 10) || 1));
+    const maxDeepEmails = Math.max(5, Math.min(35, parseInt(opts.maxDeep, 10) || 20));
 
     if (inboxScanning) return { ok: false, error: 'Ya hay un escaneo en curso.' };
+    if (!IS_OUTLOOK && findMessageBodies().length > 0) {
+      showToast('Vuelve primero a tu bandeja de Recibidos (lista de correos) para escanear.');
+      return { ok: false, error: 'Estás dentro de un correo abierto. Vuelve a Recibidos para escanear la bandeja.' };
+    }
     const initialRows = extractInboxRows();
     if (!initialRows.length) {
       showToast('Abre tu bandeja de entrada (Recibidos) para escanear los correos.');
@@ -1953,71 +2211,73 @@
     const fab = document.getElementById('spyfox-inbox-fab');
     if (fab) fab.style.display = 'none';
 
+    const inboxHash = location.hash;
     const allItems = [];
     const seenRowKeys = new Set();
     let pagesScanned = 0;
     let navigatedPages = 0;
-    const MAX_DEEP_EMAILS = 35;
-    let deepReadCount = 0;
 
     try {
-      for (let page = 1; page <= targetPages; page++) {
-        if (cancelInboxScan) break;
-        const pageRows = extractInboxRows();
-        if (!pageRows.length) break;
-        pagesScanned = page;
+      if (deep) {
+        // MODO PROFUNDO: abre uno a uno los primeros N correos de la bandeja y vuelve siempre al mismo hash
+        pagesScanned = 1;
+        const totalTarget = Math.min(initialRows.length, maxDeepEmails);
+        for (let i = 0; i < totalTarget; i++) {
+          if (cancelInboxScan) break;
+          await ensureBackInInbox(inboxHash);
+          const liveRows = extractInboxRows();
+          const rowData = liveRows[i];
+          if (!rowData) break;
+          const sig = rowSig(rowData.email, rowData.asunto);
+          if (seenRowKeys.has(sig)) continue;
+          seenRowKeys.add(sig);
 
-        // En modo profundo, leemos cada correo de esta página (cuerpo + enlaces reales + adjuntos)
-        if (deep) {
-          const totalTarget = Math.min(pageRows.length, MAX_DEEP_EMAILS - deepReadCount);
-          for (let i = 0; i < totalTarget; i++) {
-            if (cancelInboxScan) break;
-            const liveRows = extractInboxRows();
-            const rowData = liveRows[i];
-            if (!rowData) break;
-            const sig = rowSig(rowData.email, rowData.asunto);
-            if (seenRowKeys.has(sig)) continue;
-            seenRowKeys.add(sig);
-
-            deepReadCount++;
-            updateScanHud(
-              'Escaneo profundo · Pág. ' + page + '/' + targetPages,
-              'Leyendo ' + deepReadCount + '/' + Math.min(pageRows.length * targetPages, MAX_DEEP_EMAILS) + ': ' + (rowData.asunto || rowData.email),
-              (deepReadCount / Math.max(1, totalTarget)) * 75
-            );
-
-            let fullData = null;
-            if (!isEmailBlocked(rowData.email)) {
-              fullData = await deepReadGmailRow(rowData);
-            }
-            const merged = fullData ? {
-              id: rowData.id,
-              row: rowData.row,
-              senderEl: rowData.senderEl,
-              checkbox: rowData.checkbox,
-              email: fullData.email || rowData.email,
-              nombre: fullData.nombre || rowData.nombre,
-              replyTo: fullData.replyTo || '',
-              asunto: fullData.asunto || rowData.asunto,
-              cuerpo: fullData.cuerpo || rowData.cuerpo,
-              enlaces: fullData.enlaces || [],
-              adjuntos: (fullData.adjuntos && fullData.adjuntos.length) ? fullData.adjuntos : rowData.adjuntos,
-              profundo: true
-            } : Object.assign({ profundo: false, enlaces: [] }, rowData);
-
-            const reglas = runHeuristics(merged);
-            const entry = { rowData: merged, reglas: reglas, ia: null, final: reglas, deepScanned: true, isDeep: !!fullData };
-            inboxCache.set(merged.id, entry);
-            if (fullData) deepBySig.set(sig, { datos: merged, reglas: reglas, ia: null });
-            allItems.push(entry);
-          }
-          if (deepReadCount >= MAX_DEEP_EMAILS) break;
-        } else {
           updateScanHud(
-            'Escaneo rápido · Pág. ' + page + '/' + targetPages,
-            'Recopilando ' + pageRows.length + ' correos de la página ' + page + '…',
-            (page / targetPages) * 45
+            'Escaneo profundo (' + (i + 1) + '/' + totalTarget + ')',
+            'Leyendo cuerpo y enlaces: ' + (rowData.asunto || rowData.email),
+            ((i + 1) / totalTarget) * 75
           );
+
+          let fullData = null;
+          if (!isEmailBlocked(rowData.email)) {
+            fullData = await deepReadGmailRow(rowData, inboxHash);
+          }
+          const merged = fullData ? {
+            id: rowData.id,
+            row: rowData.row,
+            senderEl: rowData.senderEl,
+            checkbox: rowData.checkbox,
+            email: fullData.email || rowData.email,
+            nombre: fullData.nombre || rowData.nombre,
+            replyTo: fullData.replyTo || '',
+            asunto: fullData.asunto || rowData.asunto,
+            cuerpo: fullData.cuerpo || rowData.cuerpo,
+            enlaces: fullData.enlaces || [],
+            adjuntos: (fullData.adjuntos && fullData.adjuntos.length) ? fullData.adjuntos : rowData.adjuntos,
+            profundo: true
+          } : Object.assign({ profundo: false, enlaces: [] }, rowData);
+
+          const reglas = runHeuristics(merged);
+          const entry = { rowData: merged, reglas: reglas, ia: null, final: reglas, deepScanned: true, isDeep: !!fullData };
+          inboxCache.set(merged.id, entry);
+          if (fullData) deepBySig.set(sig, { datos: merged, reglas: reglas, ia: null });
+          allItems.push(entry);
+        }
+        await ensureBackInInbox(inboxHash);
+      } else {
+        // MODO POR PÁGINAS (RÁPIDO): recorre 1..N páginas completas sin abrir correos individuales
+        for (let page = 1; page <= targetPages; page++) {
+          if (cancelInboxScan) break;
+          const pageRows = extractInboxRows();
+          if (!pageRows.length) break;
+          pagesScanned = page;
+
+          updateScanHud(
+            'Escaneando página ' + page + ' de ' + targetPages,
+            'Leyendo ' + pageRows.length + ' correos (' + (allItems.length + pageRows.length) + ' acumulados)…',
+            (page / targetPages) * 55
+          );
+
           pageRows.forEach(function (rowData) {
             const sig = rowSig(rowData.email, rowData.asunto);
             if (seenRowKeys.has(sig)) return;
@@ -2042,37 +2302,36 @@
             inboxCache.set(rowData.id, entry);
             allItems.push(entry);
           });
-        }
 
-        // Pasar a la siguiente página si el usuario pidió más de 1 página
-        if (page < targetPages && !cancelInboxScan) {
-          if (IS_OUTLOOK) {
-            const scroller = document.querySelector('[role="listbox"]');
-            if (scroller) {
-              scroller.scrollTop += scroller.clientHeight * 0.9;
-              await sleep(600);
-            } else break;
-          } else {
-            const nextBtn = findPaginationButton('next');
-            if (!nextBtn) break;
-            const prevFirst = pageRows[0] ? pageRows[0].id : '';
-            nextBtn.click();
-            navigatedPages++;
-            await waitForRowsChange(prevFirst, 4000);
+          if (page < targetPages && !cancelInboxScan) {
+            if (IS_OUTLOOK) {
+              const scroller = document.querySelector('[role="listbox"]');
+              if (scroller) {
+                scroller.scrollTop += scroller.clientHeight * 0.9;
+                await sleep(700);
+              } else break;
+            } else {
+              const nextBtn = findPaginationButton('next');
+              if (!nextBtn) break;
+              const prevSig = pageSignature(pageRows);
+              realClick(nextBtn);
+              const nextRows = await waitForRowsChange(prevSig, 5000);
+              if (pageSignature(nextRows) === prevSig) break;
+              navigatedPages++;
+            }
           }
         }
-      }
 
-      // Volver a la página 1 en Gmail si avanzamos páginas
-      if (!IS_OUTLOOK && navigatedPages > 0) {
-        updateScanHud('Regresando a página 1…', 'Preparando análisis con NVIDIA NIM…', 78);
-        for (let k = 0; k < navigatedPages; k++) {
-          const prevBtn = findPaginationButton('prev');
-          if (!prevBtn) break;
-          const curr = extractInboxRows();
-          const prevFirst = curr[0] ? curr[0].id : '';
-          prevBtn.click();
-          await waitForRowsChange(prevFirst, 3000);
+        if (!IS_OUTLOOK && navigatedPages > 0) {
+          updateScanHud('Regresando a página 1…', 'Preparando análisis con NVIDIA NIM…', 72);
+          for (let k = 0; k < navigatedPages; k++) {
+            const prevBtn = findPaginationButton('prev');
+            if (!prevBtn) break;
+            const curr = extractInboxRows();
+            const prevSig = pageSignature(curr);
+            realClick(prevBtn);
+            await waitForRowsChange(prevSig, 3500);
+          }
         }
       }
 
@@ -2377,7 +2636,8 @@
           scanEntireInbox({
             useAI: msg.conIA !== false,
             pages: msg.pages || 1,
-            deep: !!msg.deep
+            deep: !!msg.deep,
+            maxDeep: msg.maxDeep || 20
           })
             .then(sendResponse)
             .catch(function (e) { sendResponse({ ok: false, error: e.message || String(e) }); });
